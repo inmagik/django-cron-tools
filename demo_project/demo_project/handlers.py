@@ -1,0 +1,11 @@
+import uuid
+import time
+
+def hello_world(**kwargs):
+    print('Hello, world!')
+
+def count_100_seconds(**kwargs):
+    uid = uuid.uuid4()
+    for x in range(100):
+        time.sleep(1)
+        print(x, uid)

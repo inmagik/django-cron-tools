@@ -1,3 +1,4 @@
+import inspect
 from datetime import datetime
 from croniter import croniter
 from django.db import models
@@ -33,7 +34,7 @@ class Job(ValidateOnSaveMixin, models.Model):
     tag = models.CharField(max_length=100, default="", blank=True)
     enabled = models.BooleanField(default=True)
 
-    nun_runs = models.IntegerField(default=0)
+    num_runs = models.IntegerField(default=0)
     max_retries = models.IntegerField(default=0)
     last_run = models.DateTimeField(null=True, blank=True)
     

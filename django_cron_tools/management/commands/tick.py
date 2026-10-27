@@ -5,9 +5,9 @@ from django.utils import timezone
 from django.core.management.base import BaseCommand
 from django.db import models
 from cronex import CronExpression
-from cron_tools.models import Job
-from cron_tools.signals import job_failed, job_done
-from cron_tools.helpers import get_handler_location
+from django_cron_tools.models import Job
+from django_cron_tools.signals import job_failed, job_done
+from django_cron_tools.helpers import get_handler_location
 
 logger = logging.getLogger("cron")
 
@@ -20,9 +20,11 @@ class Command(BaseCommand):
         self.stdout.write("Tick for time: %s" % (time_tuple,))
 
         # only select jobs with execution_time with num_runs < max_retries and all jobs with cron_expression
-        jobs_filter_condition = models.Q(execution_time__isnull=False,last_run=None) 
+        jobs_filter_condition = (
+            models.Q(execution_time__isnull=False,last_run=None) 
             | models.Q(execution_time__isnull=False,num_runs__lte=models.F("max_retries")) 
             | models.Q(cron_expression__isnull=False)
+        )
 
         for job in Job.objects.filter(enabled=True).filter(jobs_filter_condition):
 

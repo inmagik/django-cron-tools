@@ -122,3 +122,9 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.1/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+CRON_JOB_HANLDERS = {
+    'hello_world': 'demo_project.handlers.hello_world',
+    'count_100_seconds': 'demo_project.handlers.count_100_seconds',
+}
