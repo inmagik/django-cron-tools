@@ -1,8 +1,10 @@
-import uuid
 import time
+import uuid
+
 
 def hello_world(**kwargs):
-    print('Hello, world!')
+    print("Hello, world!")
+
 
 def count_100_seconds(**kwargs):
     uid = uuid.uuid4()
