@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install --group lint
+      - run: ruff check .
+      - run: ruff format --check .
+
+  test:
+    name: test (Django ${{ matrix.django }}, Python ${{ matrix.python }}, ${{ matrix.database }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [sqlite, postgresql]
+        django: ["4.2", "5.2", "6.0", "6.1"]
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        exclude:
+          - { django: "4.2", python: "3.13" }
+          - { django: "4.2", python: "3.14" }
+          - { django: "6.0", python: "3.10" }
+          - { django: "6.0", python: "3.11" }
+          - { django: "6.1", python: "3.10" }
+          - { django: "6.1", python: "3.11" }
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: django_cron_tools
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_BACKEND: ${{ matrix.database }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: ${{ matrix.python }}
+          activate-environment: true
+      - run: uv pip install -e . --group test "Django~=${{ matrix.django }}.0"
+      - run: pytest
