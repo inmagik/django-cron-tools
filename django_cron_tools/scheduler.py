@@ -138,10 +138,8 @@ def _claim(job, worker, now):
         # due, so it is read again under the lock, for the overlap check and
         # the run's fields. A changed schedule would have failed the update.
         job.refresh_from_db()
-        run = JobRun.objects.create(
-            job=job,
-            job_type=job.job_type,
-            kwargs=job.kwargs,
+        run = JobRun.objects.create_for(
+            job,
             trigger=(
                 JobRun.Trigger.RETRY if job.retry_count > 0 else JobRun.Trigger.SCHEDULE
             ),
@@ -187,10 +185,8 @@ def start_manual_run(job_id, worker):
     """
     with transaction.atomic():
         job = Job.objects.select_for_update().get(pk=job_id)
-        run = JobRun.objects.create(
-            job=job,
-            job_type=job.job_type,
-            kwargs=job.kwargs,
+        run = JobRun.objects.create_for(
+            job,
             trigger=JobRun.Trigger.MANUAL,
             worker=worker,
             **_start_or_skip(job),

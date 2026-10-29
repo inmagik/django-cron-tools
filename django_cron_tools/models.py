@@ -261,12 +261,8 @@ class Job(models.Model):
         The handler never runs in the calling process. The schedule is left
         alone, so this works on disabled and concluded jobs too.
         """
-        return JobRun.objects.create(
-            job=self,
-            job_type=self.job_type,
-            kwargs=copy.deepcopy(self.kwargs),
-            status=JobRun.Status.PENDING,
-            trigger=JobRun.Trigger.MANUAL,
+        return JobRun.objects.create_for(
+            self, status=JobRun.Status.PENDING, trigger=JobRun.Trigger.MANUAL
         )
 
 
@@ -316,6 +312,17 @@ class Worker(models.Model):
     def is_alive(self):
         """Not stopped, and seen within WORKER_TIMEOUT (SPEC §4.3)."""
         return self.stopped_at is None and self.last_seen_at >= _seen_alive_since()
+
+
+class JobRunManager(models.Manager):
+    def create_for(self, job, **fields):
+        """Create a run of ``job``, with snapshots of its job type and kwargs.
+
+        ``fields`` are the run's other fields (SPEC §4.2).
+        """
+        return self.create(
+            job=job, job_type=job.job_type, kwargs=copy.deepcopy(job.kwargs), **fields
+        )
 
 
 class JobRun(models.Model):
@@ -375,6 +382,8 @@ class JobRun(models.Model):
         verbose_name=_("worker"),
     )
     pid = models.PositiveIntegerField(_("PID"), null=True, blank=True)
+
+    objects = JobRunManager()
 
     class Meta:
         verbose_name = _("job run")
