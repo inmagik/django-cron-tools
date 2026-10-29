@@ -213,6 +213,15 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 (
+                    "next_run_at_after_claim",
+                    models.DateTimeField(
+                        blank=True,
+                        editable=False,
+                        null=True,
+                        verbose_name="next run at after claim",
+                    ),
+                ),
+                (
                     "created_at",
                     models.DateTimeField(auto_now_add=True, verbose_name="created at"),
                 ),
