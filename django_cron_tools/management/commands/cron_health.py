@@ -1,11 +1,11 @@
 import sys
 from datetime import timedelta
-from zoneinfo import ZoneInfo
 
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 from django.utils.translation import gettext
 
+from django_cron_tools import cron
 from django_cron_tools.conf import cron_settings
 from django_cron_tools.models import Worker
 
@@ -52,8 +52,7 @@ class Command(BaseCommand):
 def _describe_last_seen(worker):
     if worker is None:
         return gettext("No worker has ever been seen.")
-    zone = cron_settings.TIME_ZONE
-    last_seen_at = worker.last_seen_at.astimezone(ZoneInfo(zone))
+    last_seen_at = cron.localtime(worker.last_seen_at)
     return gettext(
         "The last one seen, on %(hostname)s (PID %(pid)s), was seen at "
         "%(last_seen_at)s (%(zone)s)."
@@ -61,5 +60,5 @@ def _describe_last_seen(worker):
         "hostname": worker.hostname,
         "pid": worker.pid,
         "last_seen_at": last_seen_at.strftime("%Y-%m-%d %H:%M:%S"),
-        "zone": zone,
+        "zone": cron_settings.TIME_ZONE,
     }

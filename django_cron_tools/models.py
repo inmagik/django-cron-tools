@@ -1,7 +1,6 @@
 import copy
 import uuid
 from datetime import timedelta
-from zoneinfo import ZoneInfo
 
 import django
 from django.core.exceptions import ValidationError
@@ -117,15 +116,22 @@ class Job(models.Model):
             label = str(registry.get_entry(self.job_type).label)
         except HandlerNotRegistered:
             label = self.job_type
+        schedule = self.describe_schedule(
+            lambda run_at: cron.localtime(run_at).strftime("%Y-%m-%d %H:%M")
+        )
+        return label if schedule is None else f"{label} ({schedule})"
+
+    def describe_schedule(self, format_run_at):
+        """The cron expression, or ``at <run_at>`` for a one-shot job.
+
+        ``format_run_at`` turns ``run_at`` into text. None if the job has
+        neither, as a job being edited may.
+        """
         if self.is_recurring:
-            return f"{label} ({self.cron_expression})"
+            return self.cron_expression
         if self.is_one_shot:
-            run_at = self.run_at.astimezone(ZoneInfo(cron_settings.TIME_ZONE))
-            return gettext("%(label)s (at %(run_at)s)") % {
-                "label": label,
-                "run_at": run_at.strftime("%Y-%m-%d %H:%M"),
-            }
-        return label
+            return gettext("at %(run_at)s") % {"run_at": format_run_at(self.run_at)}
+        return None
 
     def clean(self):
         """Check that the job can run, in the order of SPEC §5.4.

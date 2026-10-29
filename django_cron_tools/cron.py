@@ -133,6 +133,11 @@ def _occurrences(expr, after, tz):
             yield occurrence
 
 
+def localtime(value):
+    """``value``, an aware datetime, in the zone of cron expressions (SPEC §6.1)."""
+    return value.astimezone(_zone(None))
+
+
 def _zone(tz):
     """``tz`` (a name or a tzinfo), defaulting to the configured zone (SPEC §6.1)."""
     if tz is None:

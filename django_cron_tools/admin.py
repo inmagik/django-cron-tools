@@ -6,7 +6,6 @@ models related to Job, or unregister them.
 
 import inspect
 import json
-from zoneinfo import ZoneInfo
 
 from django import forms
 from django.contrib import admin, messages
@@ -16,13 +15,12 @@ from django.forms.fields import InvalidJSONInput
 from django.forms.models import BaseInlineFormSet
 from django.template.defaultfilters import linebreaks_filter
 from django.urls import reverse
-from django.utils import formats, timezone
+from django.utils import formats
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
 from . import cron, registry
-from .conf import cron_settings
 from .exceptions import HandlerNotRegistered
 from .invocation import clean_handler, kwargs_signature
 from .models import Job, JobRun, Worker
@@ -71,7 +69,7 @@ def run_duration(run):
 
 def in_cron_zone(value):
     """``value`` as a date and time in the zone cron expressions use (SPEC §6.1)."""
-    local = timezone.localtime(value, ZoneInfo(cron_settings.TIME_ZONE))
+    local = cron.localtime(value)
     return f"{formats.localize(local)} {local.tzname()}"
 
 
@@ -285,11 +283,7 @@ class JobAdmin(admin.ModelAdmin):
 
     @admin.display(description=_("schedule"))
     def schedule(self, job):
-        if job.is_recurring:
-            return job.cron_expression
-        if job.is_one_shot:
-            return gettext("at %(run_at)s") % {"run_at": in_cron_zone(job.run_at)}
-        return None
+        return job.describe_schedule(in_cron_zone)
 
     @admin.display(description=_("next run at"), ordering="next_run_at")
     def next_run(self, job):
