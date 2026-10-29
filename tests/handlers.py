@@ -1,6 +1,11 @@
+import threading
+import time
 from datetime import datetime, timezone
 
 from django.core.exceptions import ValidationError
+from django.db import DEFAULT_DB_ALIAS, connections
+
+from django_cron_tools.models import JobRun
 
 
 class Opaque:
@@ -79,6 +84,10 @@ def log_hello(context):
     context.logger.info("hello", extra={"greeting": "hello"})
 
 
+def log_error(context):
+    context.logger.error("something went wrong")
+
+
 def countdown(days):
     return days
 
@@ -104,3 +113,59 @@ class Window:
     def validate_kwargs(kwargs):
         if kwargs.get("end", 0) <= kwargs["start"]:
             raise ValidationError({"end": "end must be after start"})
+
+
+def in_main_thread(delay=0):
+    """Return whether the run executes in the main thread, after ``delay`` seconds."""
+    time.sleep(delay)
+    return threading.current_thread() is threading.main_thread()
+
+
+class Gate:
+    """Holds the runs of ``wait_at_gate`` until it opens, counting them."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._opened = threading.Event()
+        self.waiting = 0
+        self.most_waiting = 0
+
+    def pass_through(self):
+        with self._lock:
+            self.waiting += 1
+            self.most_waiting = max(self.most_waiting, self.waiting)
+        try:
+            if not self._opened.wait(timeout=10):
+                raise TimeoutError("The gate was never opened.")
+        finally:
+            with self._lock:
+                self.waiting -= 1
+
+    def open(self):
+        self._opened.set()
+
+
+gate = Gate()
+
+
+def wait_at_gate():
+    gate.pass_through()
+    return threading.current_thread() is threading.main_thread()
+
+
+def statuses_of_all_runs():
+    """Return the status of every run, oldest first."""
+    return list(JobRun.objects.order_by("pk").values_list("status", flat=True))
+
+
+connections_used = []
+
+
+def remember_connection():
+    """Remember the database connection of the run's thread."""
+    connections_used.append(connections[DEFAULT_DB_ALIAS])
+
+
+def delete_own_run(context):
+    """Delete the run's row, so that its outcome cannot be recorded."""
+    JobRun.objects.filter(pk=context.run.pk).delete()

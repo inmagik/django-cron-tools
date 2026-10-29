@@ -20,6 +20,15 @@ _CHECK_CONSTRAINT_CONDITION = "condition" if django.VERSION >= (5, 1) else "chec
 # The fields whose changes make Job.save() recompute next_run_at (SPEC §6.9).
 _SCHEDULE_FIELDS = frozenset({"cron_expression", "run_at", "enabled"})
 
+# The fields that Job.save() writes only when it recomputes them (SPEC §6.9).
+# Otherwise the scheduler owns them, and a save must not undo a claim or retry.
+_MANAGED_FIELDS = frozenset({"next_run_at", "retry_count"})
+
+
+def _schedule_fields_in(fields):
+    """The schedule fields among ``fields``, or all of them if ``fields`` is None."""
+    return _SCHEDULE_FIELDS if fields is None else _SCHEDULE_FIELDS & set(fields)
+
 
 class JobManager(models.Manager):
     def schedule(self, job_type, *, cron=None, run_at=None, kwargs=None, **fields):
@@ -200,49 +209,70 @@ class Job(models.Model):
         super().refresh_from_db(using=using, fields=fields, **kwargs)
         self._remember_stored_schedule(fields)
 
-    def save(self, *args, **kwargs):
+    def save(self, *args, update_fields=None, **kwargs):
         """Validate the job, recompute ``next_run_at`` if needed, and save it.
 
+        ``next_run_at`` and ``retry_count`` are written only when this save
+        recomputes them. Otherwise the database keeps what the scheduler last
+        wrote there, even if the caller assigned them or listed them in
+        ``update_fields``. With ``update_fields``, only the schedule fields it
+        lists can trigger the recomputation, which then adds the two fields.
+
         QuerySet.update(), bulk_create(), bulk_update() and raw SQL bypass both
-        steps (SPEC §5.4).
+        validation and recomputation (SPEC §5.4).
         """
+        if update_fields is not None:
+            update_fields = set(update_fields)
         self.full_clean()
-        if self._schedule_changed():
+        if self._is_rescheduled(update_fields):
             self.next_run_at = self._first_run_at(timezone.now())
             self.retry_count = 0
-        super().save(*args, **kwargs)
-        self._remember_stored_schedule()
+            if update_fields is not None:
+                update_fields |= _MANAGED_FIELDS
+        else:
+            if update_fields is None:
+                update_fields = {
+                    field.name
+                    for field in self._meta.concrete_fields
+                    if not field.primary_key
+                }
+            update_fields -= _MANAGED_FIELDS
+        super().save(*args, update_fields=update_fields, **kwargs)
+        self._remember_stored_schedule(update_fields)
 
     def _remember_stored_schedule(self, fields=None):
         """Record the schedule fields among ``fields`` as the database holds them.
 
         Deferred fields are skipped, so that recording them does not load them.
         """
-        names = _SCHEDULE_FIELDS if fields is None else _SCHEDULE_FIELDS & set(fields)
         loaded = vars(self)
         self._stored_schedule = {
             **getattr(self, "_stored_schedule", {}),
-            **{name: loaded[name] for name in names if name in loaded},
+            **{
+                name: loaded[name]
+                for name in _schedule_fields_in(fields)
+                if name in loaded
+            },
         }
 
-    def _schedule_changed(self):
-        """Whether saving must recompute ``next_run_at`` (SPEC §6.9).
+    def _is_rescheduled(self, update_fields):
+        """Whether saving ``update_fields`` must recompute ``next_run_at`` (SPEC §6.9).
 
-        That is when the job is new, its schedule was edited, or it is being
-        re-enabled, compared with the values loaded from the database. Values
-        that were not recorded, such as those of deferred fields, are read now.
+        That is when the job is being created (a copy with a cleared pk counts),
+        when ``cron_expression`` or ``run_at`` is saved with a new value, or when
+        ``enabled`` is saved going from false to true. Values are compared with
+        those loaded from the database; values that were not recorded, such as
+        those of deferred fields, are read now.
         """
-        if self._state.adding:
+        if self._state.adding or self.pk is None:
             return True
+        names = _schedule_fields_in(update_fields)
         stored = self._stored_schedule
-        if missing := _SCHEDULE_FIELDS - stored.keys():
+        if missing := names - stored.keys():
             row = type(self)._base_manager.using(self._state.db).filter(pk=self.pk)
             stored = {**stored, **row.values(*missing).get()}
-        return (
-            self.cron_expression != stored["cron_expression"]
-            or self.run_at != stored["run_at"]
-            or (self.enabled and not stored["enabled"])
-        )
+        changed = {name for name in names if getattr(self, name) != stored[name]}
+        return bool(changed - {"enabled"}) or ("enabled" in changed and self.enabled)
 
     def _first_run_at(self, now):
         """The first occurrence after ``now``, or ``run_at`` for a one-shot job."""

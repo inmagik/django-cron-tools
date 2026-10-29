@@ -23,7 +23,8 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    # Sequential runs execute in the test's thread, so they see its transaction.
+    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}):
         yield
 
 
@@ -104,7 +105,9 @@ def test_failed_run_logs_its_end_at_error_with_the_exception(
 ):
     job = create_job(job_type, **kwargs)
 
-    with override_settings(CRON_TOOLS={"HANDLERS": handlers_at_run}):
+    with override_settings(
+        CRON_TOOLS={"HANDLERS": handlers_at_run, "EXECUTOR": "sequential"}
+    ):
         run = run_job(caplog)
 
     started, failed = library_records(caplog)
