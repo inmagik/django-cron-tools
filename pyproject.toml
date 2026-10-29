@@ -1,0 +1,80 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "django-cron-tools"
+version = "0.1.0.dev0"
+description = "Run Python callables on database-defined cron and one-shot schedules in Django."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+authors = [{ name = "Mauro Bianchi", email = "mauro.bianchi@inmagik.com" }]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Framework :: Django",
+    "Framework :: Django :: 4.2",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "Framework :: Django :: 6.1",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+dependencies = [
+    "Django>=4.2",
+    "croniter>=2.0",
+]
+
+[project.optional-dependencies]
+sentry = ["sentry-sdk>=2.0"]
+
+[project.urls]
+Homepage = "https://github.com/inmagik/django-cron-tools"
+Issues = "https://github.com/inmagik/django-cron-tools/issues"
+
+[dependency-groups]
+test = [
+    "pytest>=8.0",
+    "pytest-django>=4.9",
+    "time-machine>=2.14",
+    "psycopg[binary]>=3.1",
+]
+lint = ["ruff==0.17.3"]
+dev = [
+    { include-group = "test" },
+    { include-group = "lint" },
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["django_cron_tools"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/django_cron_tools",
+    "/tests",
+    "/docs/SPEC.md",
+    "/README.md",
+    "/LICENSE",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "tests.settings"
+django_find_project = false
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+# Vendored agent skills, managed by skills-lock.json.
+extend-exclude = [".agents", ".claude"]
+
+[tool.ruff.lint]
+extend-select = ["W", "I", "B", "UP"]
