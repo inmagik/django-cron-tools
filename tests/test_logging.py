@@ -65,7 +65,7 @@ def test_successful_run_logs_its_start_and_end_at_info(caplog):
 
 
 @pytest.mark.parametrize(
-    "job_type, kwargs, handlers, message, exception_class",
+    "job_type, kwargs, handlers_at_run, message, exception_class",
     [
         pytest.param(
             "fail",
@@ -100,11 +100,11 @@ def test_successful_run_logs_its_start_and_end_at_info(caplog):
     ],
 )
 def test_failed_run_logs_its_end_at_error_with_the_exception(
-    caplog, job_type, kwargs, handlers, message, exception_class
+    caplog, job_type, kwargs, handlers_at_run, message, exception_class
 ):
     job = create_job(job_type, **kwargs)
 
-    with override_settings(CRON_TOOLS={"HANDLERS": handlers}):
+    with override_settings(CRON_TOOLS={"HANDLERS": handlers_at_run}):
         run = run_job(caplog)
 
     started, failed = library_records(caplog)

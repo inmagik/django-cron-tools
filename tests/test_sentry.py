@@ -131,7 +131,7 @@ def test_failure_event_has_the_job_context(sentry_events, schedule, expected_sch
 
 @pytest.mark.usefixtures("sentry_app")
 @pytest.mark.parametrize(
-    "handlers, exception_type",
+    "handlers_at_run, exception_type",
     [
         pytest.param(HANDLERS, "ValueError", id="exception"),
         pytest.param({}, "HandlerNotRegistered", id="not_registered"),
@@ -144,11 +144,11 @@ def test_failure_event_has_the_job_context(sentry_events, schedule, expected_sch
     ],
 )
 def test_failing_run_produces_exactly_one_event(
-    sentry_events, handlers, exception_type
+    sentry_events, handlers_at_run, exception_type
 ):
     create_job("fail", message="boom")
 
-    with override_settings(CRON_TOOLS={"HANDLERS": handlers}):
+    with override_settings(CRON_TOOLS={"HANDLERS": handlers_at_run}):
         [run] = run_due_jobs(now=at(10, 5))
 
     [event] = sentry_events
