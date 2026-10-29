@@ -263,12 +263,13 @@ class Job(models.Model):
         when ``cron_expression`` or ``run_at`` is saved with a new value, or when
         ``enabled`` is saved going from false to true. Values are compared with
         those loaded from the database; values that were not recorded, such as
-        those of deferred fields, are read now.
+        those of deferred fields, or all of them for a job that bulk_create()
+        returned, are read now.
         """
         if self._state.adding or self.pk is None:
             return True
         names = _schedule_fields_in(update_fields)
-        stored = self._stored_schedule
+        stored = getattr(self, "_stored_schedule", {})
         if missing := names - stored.keys():
             row = type(self)._base_manager.using(self._state.db).filter(pk=self.pk)
             stored = {**stored, **row.values(*missing).get()}
