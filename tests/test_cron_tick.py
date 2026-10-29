@@ -41,3 +41,14 @@ def test_tick_runs_due_jobs_despite_handlers_that_cannot_be_imported():
         call_command("cron_tick")
 
     assert job.runs.get().status == JobRun.Status.SUCCEEDED
+
+
+@override_settings(CRON_TOOLS={"HANDLERS": HANDLERS})
+def test_tick_executes_manual_runs():
+    with time_machine.travel(NOW, tick=False):
+        job = Job.objects.create(job_type="echo", cron_expression="0 12 * * *")
+        run = job.run_now()
+        call_command("cron_tick")
+
+    run.refresh_from_db()
+    assert run.status == JobRun.Status.SUCCEEDED

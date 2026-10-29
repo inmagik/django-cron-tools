@@ -1,3 +1,4 @@
+import copy
 import uuid
 
 import django
@@ -86,6 +87,20 @@ class Job(models.Model):
         if self.cron_expression is not None:
             return cron.next_occurrence(self.cron_expression, now)
         return self.run_at
+
+    def run_now(self):
+        """Ask a worker to run this job now; return the pending run (SPEC §6.8).
+
+        The handler never runs in the calling process. The schedule is left
+        alone, so this works on disabled and concluded jobs too.
+        """
+        return JobRun.objects.create(
+            job=self,
+            job_type=self.job_type,
+            kwargs=copy.deepcopy(self.kwargs),
+            status=JobRun.Status.PENDING,
+            trigger=JobRun.Trigger.MANUAL,
+        )
 
 
 class Worker(models.Model):
