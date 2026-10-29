@@ -1,3 +1,4 @@
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -150,6 +151,32 @@ def test_job_claimed_after_a_long_run_moves_on_from_the_time_of_its_claim(travel
     assert [run.job for run in runs] == [slow, every_minute]
     every_minute.refresh_from_db()
     assert every_minute.next_run_at == at(10, 7)
+
+
+def test_job_with_an_invalid_stored_cron_expression_is_left_unscheduled(caplog):
+    broken = create_job(at(9), job_type="echo", cron_expression="0 10 * * *")
+    # update() bypasses the validation of save().
+    Job.objects.filter(pk=broken.pk).update(cron_expression="0 10 * *")
+    other = create_job(at(9), job_type="echo", run_at=at(10, 0, 1))
+
+    with caplog.at_level(logging.ERROR, logger="django_cron_tools"):
+        runs = run_due_jobs(now=at(10, 5))
+        assert run_due_jobs(now=at(10, 6)) == []
+
+    assert [(run.job, run.status) for run in runs] == [(other, JobRun.Status.SUCCEEDED)]
+    broken.refresh_from_db()
+    assert broken.next_run_at is None
+    [record] = caplog.records
+    assert (record.levelno, record.job_id, record.job_type) == (
+        logging.ERROR,
+        broken.pk,
+        "echo",
+    )
+    assert record.getMessage() == (
+        f"Job {broken.pk} of 'echo' cannot be scheduled, and will not run "
+        "until its cron expression is fixed: '0 10 * *' is not a valid cron "
+        "expression."
+    )
 
 
 def test_disabled_job_does_not_run():

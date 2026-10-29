@@ -149,9 +149,9 @@ The library logs under the `django_cron_tools` logger and its children:
 |---|---|
 | INFO | The start and the end of each run. |
 | WARNING | Skipped runs, handlers that fail to import when a scheduler starts, missed heartbeats, and outcomes dropped because the run had already ended. |
-| ERROR | Failed runs, with the exception's traceback when there is one. |
+| ERROR | Failed runs, with the exception's traceback when there is one, and due jobs left unscheduled because their cron expression is invalid ([Validation](scheduling.md#validation)). |
 
-Every record about a run carries the `extra` fields `job_id`, `job_type` and `run_id`, for structured logging. `context.logger` adds them to your handlers' records too, under the logger `django_cron_tools.handlers.<job type>`.
+Every record about a run carries the `extra` fields `job_id`, `job_type` and `run_id`, for structured logging, and so does a record about a job, with `run_id` set to `None`. `context.logger` adds them to your handlers' records too, under the logger `django_cron_tools.handlers.<job type>`.
 
 The library does not configure logging. Without configuration, Python prints warnings and errors to standard error, and drops the rest. To see the INFO records too, configure the logger in your settings:
 

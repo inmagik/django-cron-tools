@@ -77,7 +77,7 @@ Traceback (most recent call last):
 django.core.exceptions.ValidationError: {'job_type': ["'backup' is not a registered job type."]}
 ```
 
-**`QuerySet.update()`, `bulk_create()`, `bulk_update()` and raw SQL bypass validation.** They also bypass the computation of `next_run_at`, which happens in `save()`: a job created with `bulk_create()` has no `next_run_at` and never runs, and a `cron_expression` changed with `update()` keeps the old `next_run_at`, so the job runs once more on the old schedule. Before each run, the executing process checks the job type and the kwargs again ([Validating arguments](handlers.md#validating-arguments)), but not the schedule: once a job with an invalid cron expression is due, every scheduler pass fails when it reaches it, `cron_worker` exits with an error, and the jobs due after it do not run until the expression is fixed. To change several jobs, save them one by one:
+**`QuerySet.update()`, `bulk_create()`, `bulk_update()` and raw SQL bypass validation.** They also bypass the computation of `next_run_at`, which happens in `save()`: a job created with `bulk_create()` has no `next_run_at` and never runs, and a `cron_expression` changed with `update()` keeps the old `next_run_at`, so the job runs once more on the old schedule. Before each run, the executing process checks the job type and the kwargs again ([Validating arguments](handlers.md#validating-arguments)). A job whose cron expression is invalid does not run: when it is next due, the scheduler empties its `next_run_at` and logs an error, and the job stays unscheduled until a `save()` gives it a valid expression. To change several jobs, save them one by one:
 
 ```pycon
 >>> from django_cron_tools.models import Job

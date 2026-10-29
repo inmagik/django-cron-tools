@@ -1,5 +1,6 @@
 import logging
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext
@@ -118,7 +119,11 @@ def _claim(job, worker, now):
     """Take the job's due occurrence at ``now`` (SPEC §6.3), or None if it is gone."""
     scheduled_for = job.next_run_at
     if job.cron_expression is not None:
-        new_next_run_at = cron.next_occurrence(job.cron_expression, now)
+        try:
+            new_next_run_at = cron.next_occurrence(job.cron_expression, now)
+        except ValidationError as exc:
+            _unschedule(job, exc)
+            return None
     else:
         new_next_run_at = None
     with transaction.atomic():
@@ -148,6 +153,28 @@ def _claim(job, worker, now):
         )
     _warn_if_skipped(run)
     return run
+
+
+def _unschedule(job, error):
+    """Leave unscheduled a due job whose stored cron expression is invalid.
+
+    Only QuerySet.update() and raw SQL can store one (SPEC §5.4). The job runs
+    again once a save() gives it a valid expression, which reschedules it. The
+    update is conditional, like a claim, so that a job fixed in the meantime
+    is left alone.
+    """
+    unscheduled = Job.objects.filter(
+        pk=job.pk, cron_expression=job.cron_expression, next_run_at=job.next_run_at
+    ).update(next_run_at=None)
+    if unscheduled:
+        logger.error(
+            "Job %s of %r cannot be scheduled, and will not run until its cron "
+            "expression is fixed: %s",
+            job.pk,
+            job.job_type,
+            " ".join(error.messages),
+            extra={"job_id": job.pk, "job_type": job.job_type, "run_id": None},
+        )
 
 
 def start_manual_run(job_id, worker):
