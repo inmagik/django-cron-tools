@@ -1,15 +1,41 @@
 import uuid
+from zoneinfo import ZoneInfo
 
 import django
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils import timezone
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
 
-from . import cron
+from . import cron, registry
+from .conf import cron_settings
+from .exceptions import HandlerNotRegistered, InvalidKwargs
+from .invocation import check_kwargs
 
 # CheckConstraint's `check` argument was renamed to `condition` in Django 5.1.
 _CHECK_CONSTRAINT_CONDITION = "condition" if django.VERSION >= (5, 1) else "check"
+
+# The fields whose changes make Job.save() recompute next_run_at (SPEC §6.9).
+_SCHEDULE_FIELDS = frozenset({"cron_expression", "run_at", "enabled"})
+
+
+class JobManager(models.Manager):
+    def schedule(self, job_type, *, cron=None, run_at=None, kwargs=None, **fields):
+        """Create a recurring job (``cron``) or a one-shot job (``run_at``) (SPEC §9.1).
+
+        ``fields`` are any other Job fields. The job is saved through save(), so
+        it is fully validated.
+        """
+        if (cron is None) == (run_at is None):
+            raise TypeError("schedule() takes exactly one of cron and run_at.")
+        return self.create(
+            job_type=job_type,
+            cron_expression=cron,
+            run_at=run_at,
+            kwargs={} if kwargs is None else kwargs,
+            **fields,
+        )
 
 
 class Job(models.Model):
@@ -36,6 +62,8 @@ class Job(models.Model):
     created_at = models.DateTimeField(_("created at"), auto_now_add=True)
     updated_at = models.DateTimeField(_("updated at"), auto_now=True)
 
+    objects = JobManager()
+
     class Meta:
         verbose_name = _("job")
         verbose_name_plural = _("jobs")
@@ -57,7 +85,29 @@ class Job(models.Model):
         ]
         permissions = [("run_job", _("Can run job manually"))]
 
+    def __str__(self):
+        """``name``, else the handler label and the schedule (SPEC §4.1)."""
+        if self.name:
+            return self.name
+        try:
+            label = str(registry.get_entry(self.job_type).label)
+        except HandlerNotRegistered:
+            label = self.job_type
+        if self.is_recurring:
+            return f"{label} ({self.cron_expression})"
+        if self.is_one_shot:
+            run_at = self.run_at.astimezone(ZoneInfo(cron_settings.TIME_ZONE))
+            return gettext("%(label)s (at %(run_at)s)") % {
+                "label": label,
+                "run_at": run_at.strftime("%Y-%m-%d %H:%M"),
+            }
+        return label
+
     def clean(self):
+        """Check that the job can run, in the order of SPEC §5.4.
+
+        The first check that fails raises, under the field it is about.
+        """
         if self.cron_expression == "":
             self.cron_expression = None
         if (self.cron_expression is None) == (self.run_at is None):
@@ -69,6 +119,58 @@ class Job(models.Model):
                 cron.validate_expression(self.cron_expression)
             except ValidationError as exc:
                 raise ValidationError({"cron_expression": exc}) from exc
+        handler = self._clean_handler()
+        if not isinstance(self.kwargs, dict):
+            raise ValidationError(
+                {
+                    "kwargs": ValidationError(
+                        _("The kwargs must be a JSON object."), code="not_a_dict"
+                    )
+                }
+            )
+        if "context" in self.kwargs:
+            raise ValidationError(
+                {
+                    "kwargs": ValidationError(
+                        _("'context' is reserved and cannot be a key of the kwargs."),
+                        code="reserved_key",
+                    )
+                }
+            )
+        try:
+            check_kwargs(handler, self.kwargs)
+        except InvalidKwargs as exc:
+            raise ValidationError({"kwargs": exc}) from exc
+
+    def _clean_handler(self):
+        """Return the job's handler, or raise ValidationError on ``job_type``."""
+        try:
+            entry = registry.get_entry(self.job_type)
+        except HandlerNotRegistered:
+            raise ValidationError(
+                {
+                    "job_type": ValidationError(
+                        _("%(job_type)r is not a registered job type."),
+                        code="not_registered",
+                        params={"job_type": self.job_type},
+                    )
+                }
+            ) from None
+        try:
+            return entry.load()
+        except Exception as exc:  # importing runs arbitrary module code
+            raise ValidationError(
+                {
+                    "job_type": ValidationError(
+                        _("The handler %(path)r cannot be imported: %(error)s."),
+                        code="not_importable",
+                        params={
+                            "path": entry.path,
+                            "error": f"{type(exc).__name__}: {exc}",
+                        },
+                    )
+                }
+            ) from exc
 
     def validate_constraints(self, exclude=None):
         # clean() already reports a bad schedule; skip the check constraint so
@@ -76,16 +178,78 @@ class Job(models.Model):
         exclude = set(exclude or ()) | {"cron_expression", "run_at"}
         super().validate_constraints(exclude=exclude)
 
+    @classmethod
+    def from_db(cls, db, field_names, values, **kwargs):
+        job = super().from_db(db, field_names, values, **kwargs)
+        job._remember_stored_schedule()
+        return job
+
+    def refresh_from_db(self, using=None, fields=None, **kwargs):
+        super().refresh_from_db(using=using, fields=fields, **kwargs)
+        self._remember_stored_schedule(fields)
+
     def save(self, *args, **kwargs):
+        """Validate the job, recompute ``next_run_at`` if needed, and save it.
+
+        QuerySet.update(), bulk_create(), bulk_update() and raw SQL bypass both
+        steps (SPEC §5.4).
+        """
         self.full_clean()
-        if self._state.adding:
+        if self._schedule_changed():
             self.next_run_at = self._first_run_at(timezone.now())
+            self.retry_count = 0
         super().save(*args, **kwargs)
+        self._remember_stored_schedule()
+
+    def _remember_stored_schedule(self, fields=None):
+        """Record the schedule fields among ``fields`` as the database holds them.
+
+        Deferred fields are skipped, so that recording them does not load them.
+        """
+        names = _SCHEDULE_FIELDS if fields is None else _SCHEDULE_FIELDS & set(fields)
+        loaded = vars(self)
+        self._stored_schedule = {
+            **getattr(self, "_stored_schedule", {}),
+            **{name: loaded[name] for name in names if name in loaded},
+        }
+
+    def _schedule_changed(self):
+        """Whether saving must recompute ``next_run_at`` (SPEC §6.9).
+
+        That is when the job is new, its schedule was edited, or it is being
+        re-enabled, compared with the values loaded from the database. Values
+        that were not recorded, such as those of deferred fields, are read now.
+        """
+        if self._state.adding:
+            return True
+        stored = self._stored_schedule
+        if missing := _SCHEDULE_FIELDS - stored.keys():
+            row = type(self)._base_manager.using(self._state.db).filter(pk=self.pk)
+            stored = {**stored, **row.values(*missing).get()}
+        return (
+            self.cron_expression != stored["cron_expression"]
+            or self.run_at != stored["run_at"]
+            or (self.enabled and not stored["enabled"])
+        )
 
     def _first_run_at(self, now):
+        """The first occurrence after ``now``, or ``run_at`` for a one-shot job."""
         if self.cron_expression is not None:
             return cron.next_occurrence(self.cron_expression, now)
         return self.run_at
+
+    @property
+    def is_recurring(self):
+        return self.cron_expression is not None
+
+    @property
+    def is_one_shot(self):
+        return self.run_at is not None
+
+    @property
+    def is_concluded(self):
+        """A one-shot job with no further runs scheduled (SPEC §2)."""
+        return self.is_one_shot and self.next_run_at is None
 
 
 class Worker(models.Model):
