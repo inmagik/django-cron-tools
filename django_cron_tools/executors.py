@@ -9,7 +9,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from django import db
 
 from . import registry
-from .conf import cron_settings
+from .conf import Executor, cron_settings
 from .context import log_extra
 from .exceptions import ChildProcessFailed, HandlerNotRegistered, RunTimeout
 from .execution import execute_run, record_failure_outside_run
@@ -83,9 +83,9 @@ class Executors:
         child has exited and its failure, if any, is recorded.
         """
         executor = executor_for(run)
-        if executor == "thread":
+        if executor == Executor.THREAD:
             self._in_flight.add(self._threads.submit(_in_thread, execute_run, run))
-        elif executor == "process":
+        elif executor == Executor.PROCESS:
             try:
                 child = _Child(run)
             except OSError as exc:
