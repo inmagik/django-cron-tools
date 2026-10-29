@@ -59,5 +59,5 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           activate-environment: true
-      - run: uv pip install -e . --group test "Django~=${{ matrix.django }}.0"
+      - run: uv pip install -e ".[sentry]" --group test "Django~=${{ matrix.django }}.0"
       - run: pytest

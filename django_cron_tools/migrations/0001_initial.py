@@ -31,6 +31,10 @@ class Migration(migrations.Migration):
                 ("hostname", models.CharField(max_length=255, verbose_name="hostname")),
                 ("pid", models.PositiveIntegerField(verbose_name="PID")),
                 ("executor", models.CharField(max_length=20, verbose_name="executor")),
+                (
+                    "is_scheduler",
+                    models.BooleanField(default=True, verbose_name="scheduler"),
+                ),
                 ("started_at", models.DateTimeField(verbose_name="started at")),
                 (
                     "last_seen_at",
@@ -210,6 +214,15 @@ class Migration(migrations.Migration):
                     "scheduled_for",
                     models.DateTimeField(
                         blank=True, null=True, verbose_name="scheduled for"
+                    ),
+                ),
+                (
+                    "next_run_at_after_claim",
+                    models.DateTimeField(
+                        blank=True,
+                        editable=False,
+                        null=True,
+                        verbose_name="next run at after claim",
                     ),
                 ),
                 (

@@ -1,11 +1,12 @@
-"""How a handler is called (SPEC §5.2) and which kwargs it accepts (§5.4)."""
+"""How a handler is called (SPEC §5.2), and whether it accepts a job's kwargs (§5.4)."""
 
 import inspect
 
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 
-from .exceptions import InvalidKwargs
+from . import registry
+from .exceptions import HandlerNotRegistered, InvalidKwargs
 
 _BY_KEYWORD = (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
 
@@ -24,6 +25,68 @@ def invoke(handler, context, kwargs):
     return handler(**kwargs)
 
 
+def validate_job_type_and_kwargs(job_type, kwargs):
+    """Check that ``kwargs`` can be passed to the handler of ``job_type``.
+
+    These are checks 3 to 6 of SPEC §5.4, in order, which saving a job and
+    ``cron_run`` share. The first check that fails raises ValidationError,
+    under ``job_type`` or ``kwargs``. The handler is imported.
+    """
+    handler = clean_handler(job_type)
+    if not isinstance(kwargs, dict):
+        raise ValidationError(
+            {
+                "kwargs": ValidationError(
+                    _("The kwargs must be a JSON object."), code="not_a_dict"
+                )
+            }
+        )
+    if "context" in kwargs:
+        raise ValidationError(
+            {
+                "kwargs": ValidationError(
+                    _("'context' is reserved and cannot be a key of the kwargs."),
+                    code="reserved_key",
+                )
+            }
+        )
+    try:
+        check_kwargs(handler, kwargs)
+    except InvalidKwargs as exc:
+        raise ValidationError({"kwargs": exc}) from exc
+
+
+def clean_handler(job_type):
+    """Return the handler of ``job_type``, or raise ValidationError on ``job_type``."""
+    try:
+        entry = registry.get_entry(job_type)
+    except HandlerNotRegistered:
+        raise ValidationError(
+            {
+                "job_type": ValidationError(
+                    _("%(job_type)r is not a registered job type."),
+                    code="not_registered",
+                    params={"job_type": job_type},
+                )
+            }
+        ) from None
+    try:
+        return entry.load()
+    except Exception as exc:  # importing runs arbitrary module code
+        raise ValidationError(
+            {
+                "job_type": ValidationError(
+                    _("The handler %(path)r cannot be imported: %(error)s."),
+                    code="not_importable",
+                    params={
+                        "path": entry.path,
+                        "error": f"{type(exc).__name__}: {exc}",
+                    },
+                )
+            }
+        ) from exc
+
+
 def check_kwargs(handler, kwargs):
     """Raise InvalidKwargs unless ``kwargs`` can be passed to ``handler``.
 
@@ -31,7 +94,7 @@ def check_kwargs(handler, kwargs):
     signature, then pass the handler's ``validate_kwargs`` hook, if it has one.
     """
     try:
-        _kwargs_signature(handler).bind(**kwargs)
+        kwargs_signature(handler).bind(**kwargs)
     except TypeError as exc:
         raise InvalidKwargs(
             _("The kwargs do not match the handler: %(error)s."),
@@ -54,7 +117,7 @@ def _error_list(exc):
     return exc.error_list
 
 
-def _kwargs_signature(handler):
+def kwargs_signature(handler):
     """The signature that the kwargs bind to, without the ``context`` parameter.
 
     That is the function's signature, or that of the class's ``__call__``

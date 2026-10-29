@@ -2,7 +2,7 @@ from django.conf import settings
 from django.core.checks import Error, Warning, register
 
 from . import registry
-from .conf import EXECUTORS, cron_settings
+from .conf import Executor, cron_settings
 from .models import Job
 
 _ENTRY_KEYS = {"handler", "label", "executor", "timeout", "extra"}
@@ -23,13 +23,13 @@ def check_use_tz(app_configs, **kwargs):
 
 @register()
 def check_executor(app_configs, **kwargs):
-    if cron_settings.EXECUTOR in EXECUTORS:
+    if cron_settings.EXECUTOR in Executor.values:
         return []
     return [
         Error(
             f"CRON_TOOLS['EXECUTOR'] is {cron_settings.EXECUTOR!r}, "
             "which is not an executor.",
-            hint=f"Use one of {', '.join(EXECUTORS)}.",
+            hint=f"Use one of {', '.join(Executor.values)}.",
             id="django_cron_tools.E003",
         )
     ]
@@ -70,10 +70,10 @@ def _entry_problems(key, entry):
             f"Handler entry {key!r} has unknown keys: {', '.join(unknown)}.",
             f"Allowed keys are {', '.join(sorted(_ENTRY_KEYS))}.",
         )
-    if "executor" in entry and entry["executor"] not in EXECUTORS:
+    if "executor" in entry and entry["executor"] not in Executor.values:
         yield (
             f"Handler entry {key!r} has an invalid executor {entry['executor']!r}.",
-            f"Use one of {', '.join(EXECUTORS)}.",
+            f"Use one of {', '.join(Executor.values)}.",
         )
 
 
@@ -89,7 +89,7 @@ def check_timeouts(app_configs, **kwargs):
         for declared, entry in _well_formed_entries()
         if isinstance(declared, dict)
         and declared.get("timeout") is not None
-        and entry.executor != "process"
+        and entry.executor != Executor.PROCESS
     ]
 
 

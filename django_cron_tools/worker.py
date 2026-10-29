@@ -1,0 +1,145 @@
+"""The long-running scheduler of ``cron_worker`` (SPEC §7.1, §7.5)."""
+
+import queue
+import signal
+import time
+from datetime import timedelta
+
+from django.utils.translation import gettext
+
+from . import registry
+from .conf import cron_settings
+from .exceptions import RunInterrupted
+from .execution import record_failure_outside_run
+from .executors import ExecutionPool
+from .liveness import mark_abandoned_runs, running_worker
+from .models import JobRun
+from .retention import run_retention
+from .scheduler import Pass
+
+# The signals that ask a worker to shut down (SPEC §7.5).
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+# How often the loop runs retention (SPEC §12).
+RETENTION_INTERVAL = timedelta(hours=1)
+
+
+def run_worker():
+    """Schedule and execute runs until SIGTERM or SIGINT, then shut down (SPEC §7).
+
+    Return whether every run of the worker has ended. A run executing in a
+    thread cannot be stopped: if it outlives the shutdown, it is recorded as
+    interrupted, but goes on executing until the process exits.
+    """
+    with running_worker() as worker:
+        pool = ExecutionPool()
+        WorkerLoop(worker, pool).run()
+        ended = pool.wait_for_runs(timeout=0)
+        pool.shutdown(wait=False)
+    return ended
+
+
+class WorkerLoop:
+    """The main loop of a worker, which polls for work (SPEC §7.1)."""
+
+    def __init__(self, worker, pool):
+        self.worker = worker
+        self.pool = pool
+        self._retention_ran_at = None
+        self._stopping = False
+        self._grace_ends_at = None
+        # The stop signal handler puts the signal here, to wake the loop up.
+        # A SimpleQueue, unlike an Event, can be used from a signal handler.
+        self._stop_signals = queue.SimpleQueue()
+
+    def run(self):
+        """Poll every POLL_INTERVAL until a stop signal, then shut down (SPEC §7.5).
+
+        Once the signal arrives, nothing new is claimed. The runs in flight
+        have SHUTDOWN_GRACE to end, then the children of process runs are
+        stopped, and the worker's runs still running fail as interrupted.
+
+        A sequential run executes in this thread, which cannot stop it: one
+        executing when the signal arrives ends first, however long it takes,
+        and the shutdown goes on from there. A process manager that kills the
+        worker meanwhile leaves the run to be found abandoned (SPEC §7.4).
+        """
+        previous = {
+            signum: signal.signal(signum, self._on_stop_signal)
+            for signum in STOP_SIGNALS
+        }
+        try:
+            registry.import_handlers()
+            try:
+                while not self._stopping:
+                    started = time.monotonic()
+                    self.poll()
+                    self._sleep(
+                        cron_settings.POLL_INTERVAL - (time.monotonic() - started)
+                    )
+                self.pool.wait_for_runs(max(self._grace_ends_at - time.monotonic(), 0))
+            finally:
+                self.pool.stop_children()
+                _fail_interrupted_runs(self.worker)
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+
+    def poll(self, now=None):
+        """Do one pass of the main loop (SPEC §7.1).
+
+        Abandoned runs are marked, then pending manual runs and jobs due at
+        ``now`` are claimed, up to the free capacity, and each claimed run is
+        submitted to its executor. Last, retention runs if it has not run for
+        RETENTION_INTERVAL.
+        """
+        this_pass = Pass(self.worker, now)
+        mark_abandoned_runs()
+        while not self._stopping and self.pool.free_capacity > 0:
+            if this_pass.claim_and_submit(self.pool) is None:
+                break
+        now = this_pass.now
+        if (
+            self._retention_ran_at is None
+            or now - self._retention_ran_at >= RETENTION_INTERVAL
+        ):
+            run_retention(now)
+            self._retention_ran_at = now
+
+    def _sleep(self, seconds):
+        """Sleep for ``seconds``, or until a stop signal arrives."""
+        if seconds > 0:
+            try:
+                self._stop_signals.get(timeout=seconds)
+            except queue.Empty:
+                pass
+
+    def _on_stop_signal(self, signum, frame):
+        """Stop claiming, and give the runs in flight SHUTDOWN_GRACE to end."""
+        if self._stopping:
+            return
+        self._stopping = True
+        self._grace_ends_at = time.monotonic() + cron_settings.SHUTDOWN_GRACE
+        self._stop_signals.put(signum)
+
+
+def _fail_interrupted_runs(worker):
+    """Fail the runs of ``worker`` still running as interrupted (SPEC §7.5).
+
+    The retry rules apply, and this process sends ``job_failed`` with
+    RunInterrupted.
+    """
+    interrupted = (
+        JobRun.objects.filter(status=JobRun.Status.RUNNING, worker=worker)
+        .select_related("job")
+        .order_by("pk")
+    )
+    for run in interrupted:
+        record_failure_outside_run(
+            run,
+            JobRun.FailureReason.INTERRUPTED,
+            RunInterrupted(
+                gettext("Worker %(worker)s shut down before the run completed.")
+                % {"worker": worker.pk}
+            ),
+        )
