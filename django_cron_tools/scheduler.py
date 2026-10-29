@@ -137,6 +137,27 @@ def _claim(job, worker, now):
     return run
 
 
+def start_manual_run(job_id):
+    """Create a manual run of the job ``job_id``, to be executed right away.
+
+    This is how ``cron_run --job`` runs a job (SPEC §8.3). The run starts, or
+    is recorded as skipped if the overlap rule forbids it (SPEC §6.7), which is
+    checked under the job's row lock. The job's ``next_run_at`` and
+    ``retry_count`` are left alone. Raises Job.DoesNotExist.
+    """
+    with transaction.atomic():
+        job = Job.objects.select_for_update().get(pk=job_id)
+        run = JobRun.objects.create(
+            job=job,
+            job_type=job.job_type,
+            kwargs=job.kwargs,
+            trigger=JobRun.Trigger.MANUAL,
+            **_start_or_skip(job),
+        )
+    _warn_if_skipped(run)
+    return run
+
+
 def _start_or_skip(job):
     """The fields of a run of ``job`` that is about to start (SPEC §6.7).
 

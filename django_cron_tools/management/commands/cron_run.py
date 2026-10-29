@@ -1,0 +1,127 @@
+import json
+import sys
+
+from django.core.exceptions import ValidationError
+from django.core.management.base import BaseCommand, CommandError
+from django.utils.translation import gettext
+
+from django_cron_tools.execution import execute_run
+from django_cron_tools.models import Job, JobRun, validate_job_type_and_kwargs
+from django_cron_tools.scheduler import start_manual_run
+
+
+class Command(BaseCommand):
+    """Run a handler or a job by hand, for debugging and one-off work (SPEC §8.3).
+
+    ``cron_run <job_type> [--kwargs '<json>']`` is an ad-hoc run, with no job.
+    ``cron_run --job <id>`` runs a job with its kwargs. Either way the run is a
+    manual run, recorded like any other, and is always executed inline, in
+    this process, whatever executor its handler resolves to. The exit code is
+    0 if the run succeeded, and 1 if it failed, was skipped or never started.
+    """
+
+    help = "Run a handler, or a job by id, now and in this process."
+
+    def add_arguments(self, parser):
+        # What to run: exactly one of these.
+        target = parser.add_mutually_exclusive_group(required=True)
+        target.add_argument("job_type", nargs="?", help="Run this job type's handler.")
+        target.add_argument(
+            "--job",
+            type=int,
+            metavar="ID",
+            help="Run this job's handler with the job's kwargs.",
+        )
+        parser.add_argument(
+            "--kwargs",
+            help="The handler's kwargs, as a JSON object. Defaults to {}.",
+        )
+
+    def handle(self, *args, **options):
+        if options["job"] is not None:
+            if options["kwargs"] is not None:
+                raise CommandError(
+                    "--kwargs cannot be used with --job: the job's kwargs are used."
+                )
+            run = self._start_job_run(options["job"])
+        else:
+            kwargs = "{}" if options["kwargs"] is None else options["kwargs"]
+            run = self._start_ad_hoc_run(options["job_type"], kwargs)
+        if run.status == JobRun.Status.RUNNING:
+            execute_run(run)
+        self._report(run)
+
+    def _start_job_run(self, job_id):
+        """The job's manual run, started or skipped by the overlap rule."""
+        try:
+            return start_manual_run(job_id)
+        except Job.DoesNotExist:
+            self._refuse([gettext("Job %(job)s does not exist.") % {"job": job_id}])
+
+    def _start_ad_hoc_run(self, job_type, kwargs):
+        """A started run of ``job_type``, once ``kwargs`` pass SPEC §5.4 checks 3-6.
+
+        The run is created as running, not pending, so that no worker claims
+        it: it is this process's to execute.
+        """
+        try:
+            kwargs = _parse_kwargs(kwargs)
+            validate_job_type_and_kwargs(job_type, kwargs)
+        except ValidationError as exc:
+            self._refuse(
+                f"{field}: {message}"
+                for field, messages in exc.message_dict.items()
+                for message in messages
+            )
+        return JobRun.objects.create(
+            job_type=job_type,
+            kwargs=kwargs,
+            status=JobRun.Status.RUNNING,
+            trigger=JobRun.Trigger.MANUAL,
+        )
+
+    def _refuse(self, errors):
+        """Print why there is no run to execute, and exit with 1."""
+        for error in errors:
+            self.stdout.write(error, self.style.ERROR)
+        sys.exit(1)
+
+    def _report(self, run):
+        """Print the run's result or error, and exit with 1 unless it succeeded."""
+        if run.status == JobRun.Status.SUCCEEDED:
+            self.stdout.write(
+                gettext("Run %(run)s succeeded.") % {"run": run.pk},
+                self.style.SUCCESS,
+            )
+            self.stdout.write(json.dumps(run.result, indent=2))
+            return
+        if run.status == JobRun.Status.SKIPPED:
+            self.stdout.write(
+                gettext("Run %(run)s skipped: %(error)s")
+                % {"run": run.pk, "error": run.error},
+                self.style.WARNING,
+            )
+            sys.exit(1)
+        self.stdout.write(
+            gettext("Run %(run)s failed (%(reason)s): %(error)s")
+            % {"run": run.pk, "reason": run.failure_reason, "error": run.error},
+            self.style.ERROR,
+        )
+        self.stdout.write(run.traceback, ending="")
+        sys.exit(1)
+
+
+def _parse_kwargs(value):
+    """Decode ``--kwargs``; invalid JSON fails validation under ``kwargs``."""
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise ValidationError(
+            {
+                "kwargs": ValidationError(
+                    gettext("The kwargs are not valid JSON: %(error)s."),
+                    code="invalid_json",
+                    params={"error": exc},
+                )
+            }
+        ) from exc
