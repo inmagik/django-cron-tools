@@ -46,6 +46,8 @@ test = [
     "pytest-django>=4.9",
     "time-machine>=2.14",
     "psycopg[binary]>=3.1",
+    # Reads the deployment recipes in the documentation (tests/test_docs.py).
+    "PyYAML>=6.0",
 ]
 lint = ["ruff==0.17.3"]
 dev = [
@@ -60,7 +62,8 @@ packages = ["django_cron_tools"]
 include = [
     "/django_cron_tools",
     "/tests",
-    "/docs/SPEC.md",
+    # The spec and the user documentation, which tests/test_docs.py follows.
+    "/docs/*.md",
     "/README.md",
     "/LICENSE",
 ]
