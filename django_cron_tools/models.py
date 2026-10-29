@@ -1,3 +1,4 @@
+import copy
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -250,6 +251,20 @@ class Job(models.Model):
     def is_concluded(self):
         """A one-shot job with no further runs scheduled (SPEC §2)."""
         return self.is_one_shot and self.next_run_at is None
+
+    def run_now(self):
+        """Ask a worker to run this job now; return the pending run (SPEC §6.8).
+
+        The handler never runs in the calling process. The schedule is left
+        alone, so this works on disabled and concluded jobs too.
+        """
+        return JobRun.objects.create(
+            job=self,
+            job_type=self.job_type,
+            kwargs=copy.deepcopy(self.kwargs),
+            status=JobRun.Status.PENDING,
+            trigger=JobRun.Trigger.MANUAL,
+        )
 
 
 class Worker(models.Model):

@@ -1,3 +1,9 @@
+"""Failures that the library itself detects (SPEC §9.5).
+
+They are the ``exception`` argument of ``job_failed`` for those failures
+(SPEC §10.1).
+"""
+
 from django.core.exceptions import ValidationError
 
 
@@ -13,3 +19,19 @@ class InvalidKwargs(ValidationError):
 
     def __str__(self):
         return "; ".join(self.messages)
+
+
+class RunTimeout(Exception):
+    """The ``process`` executor killed the run's child after its timeout."""
+
+
+class RunInterrupted(Exception):
+    """The worker shut down before the run completed."""
+
+
+class RunAbandoned(Exception):
+    """The worker running the run stopped heartbeating."""
+
+
+class ChildProcessFailed(Exception):
+    """A ``process`` child exited without recording the run's outcome."""
