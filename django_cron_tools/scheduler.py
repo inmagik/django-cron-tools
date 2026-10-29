@@ -8,6 +8,7 @@ from . import cron
 from .conf import cron_settings
 from .execution import execute_run
 from .models import Job, JobRun, Worker
+from .retention import run_retention
 
 
 def run_due_jobs(now=None):
@@ -32,6 +33,7 @@ def run_due_jobs(now=None):
             if run is not None:
                 execute_run(run)
                 runs.append(run)
+        run_retention(now)
     finally:
         worker.stopped_at = timezone.now()
         worker.save(update_fields=["stopped_at"])
