@@ -11,7 +11,7 @@ from django_cron_tools.exceptions import (
     RunTimeout,
 )
 from django_cron_tools.execution import record_failure
-from django_cron_tools.models import Job, JobRun
+from django_cron_tools.models import Job, JobRun, Worker
 from django_cron_tools.scheduler import run_due_jobs
 
 HANDLERS = {
@@ -274,6 +274,10 @@ def test_run_that_outlives_its_next_occurrence_is_not_retried():
     # value that the claim of the run wrote.
     job = failing_hourly_job(max_retries=1)
     [run] = pass_at(at(10, 0, 10))
+    # The run's worker is still executing it, and heartbeating.
+    Worker.objects.filter(pk=run.worker_id).update(
+        stopped_at=None, last_seen_at=at(11, 0, 10)
+    )
     [skipped] = pass_at(at(11, 0, 10))
 
     with time_machine.travel(at(11, 30), tick=False):

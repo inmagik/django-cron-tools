@@ -1,16 +1,14 @@
 import logging
-import os
-import socket
 
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext
 
 from . import cron
-from .conf import cron_settings
 from .context import log_extra
 from .executors import Executors
-from .models import Job, JobRun, Worker
+from .liveness import mark_abandoned_runs, running_worker
+from .models import Job, JobRun
 from .retention import run_retention
 
 logger = logging.getLogger(__name__)
@@ -26,16 +24,11 @@ def run_due_jobs(now=None):
     """
     if now is None:
         now = timezone.now()
-    started_at = timezone.now()
-    worker = Worker.objects.create(
-        hostname=socket.gethostname(),
-        pid=os.getpid(),
-        executor=cron_settings.EXECUTOR,
-        started_at=started_at,
-        last_seen_at=started_at,
-    )
     runs = []
-    try:
+    # The heartbeat keeps the pass's worker alive while its runs execute, so
+    # that an overlapping pass does not take them for abandoned (SPEC §7.4).
+    with running_worker() as worker:
+        mark_abandoned_runs()
         with Executors() as executors:
             while True:
                 executors.wait_for_capacity()
@@ -46,9 +39,6 @@ def run_due_jobs(now=None):
                     executors.submit(run)
                 runs.append(run)
         run_retention(now)
-    finally:
-        worker.stopped_at = timezone.now()
-        worker.save(update_fields=["stopped_at"])
     return runs
 
 
@@ -133,8 +123,8 @@ def _claim(job, worker, now):
     return run
 
 
-def start_manual_run(job_id):
-    """Create a manual run of the job ``job_id``, to be executed right away.
+def start_manual_run(job_id, worker):
+    """Create a manual run of the job ``job_id``, for ``worker`` to execute now.
 
     This is how ``cron_run --job`` runs a job (SPEC §8.3). The run starts, or
     is recorded as skipped if the overlap rule forbids it (SPEC §6.7), which is
@@ -148,6 +138,7 @@ def start_manual_run(job_id):
             job_type=job.job_type,
             kwargs=job.kwargs,
             trigger=JobRun.Trigger.MANUAL,
+            worker=worker,
             **_start_or_skip(job),
         )
     _warn_if_skipped(run)

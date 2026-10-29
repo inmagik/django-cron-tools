@@ -183,3 +183,25 @@ def remember_connection():
 def delete_own_run(context):
     """Delete the run's row, so that its outcome cannot be recorded."""
     JobRun.objects.filter(pk=context.run.pk).delete()
+
+
+def outlive_own_worker(context):
+    """Stop the run's worker and let a pass take the run for abandoned, then return.
+
+    This is a run that goes on executing after its worker was taken for dead.
+    """
+    from django_cron_tools.models import Worker
+    from django_cron_tools.scheduler import run_due_jobs
+
+    Worker.objects.filter(pk=context.run.worker_id).update(
+        stopped_at=context.run.started_at
+    )
+    run_due_jobs()
+    return "finished"
+
+
+def tick_meanwhile():
+    """Run a pass while this run executes, as an overlapping cron_tick would."""
+    from django_cron_tools.scheduler import run_due_jobs
+
+    run_due_jobs()

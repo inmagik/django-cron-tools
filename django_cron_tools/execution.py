@@ -32,6 +32,16 @@ _RETRIED_REASONS = frozenset(
     }
 )
 
+# The fields that hold the outcome of a run.
+_OUTCOME_FIELDS = (
+    "status",
+    "result",
+    "failure_reason",
+    "error",
+    "traceback",
+    "finished_at",
+)
+
 
 def execute_run(run):
     with _run_wrappers(run):
@@ -91,7 +101,8 @@ def _invoke(run, handler):
     else:
         run.status = JobRun.Status.SUCCEEDED
         run.result = result
-        _finish(run)
+        if not _finish(run):
+            return
         logger.info(
             "Run %s of %r succeeded.", run.pk, run.job_type, extra=log_extra(run)
         )
@@ -105,13 +116,15 @@ def record_failure(run, reason, exception, formatted_traceback=""):
     here, including those detected outside the run, such as timeouts and
     abandoned runs, so ``run`` can be loaded afresh by the detecting process.
     ``exception`` is the handler's own, or a library exception (SPEC §9.5) for a
-    failure that the library detected.
+    failure that the library detected. Nothing is recorded, logged as an error
+    or sent if the run has already ended (see _finish()).
     """
     run.status = JobRun.Status.FAILED
     run.failure_reason = reason
     run.error = f"{type(exception).__name__}: {exception}"
     run.traceback = formatted_traceback
-    _finish(run)
+    if not _finish(run):
+        return
     logger.error(
         "Run %s of %r failed (%s): %s",
         run.pk,
@@ -125,23 +138,41 @@ def record_failure(run, reason, exception, formatted_traceback=""):
 
 
 def _finish(run):
-    """Store the run's outcome and apply the retry rules, atomically (SPEC §7.1)."""
+    """Store the run's outcome and apply the retry rules, atomically (SPEC §7.1).
+
+    Return whether the outcome was stored. It is stored only if the run is
+    still running: two processes can find an outcome for the same run, such
+    as the run's own process and a worker that took the run for abandoned
+    (SPEC §7.4), and the first one to store it wins. The loser reloads the
+    stored outcome into ``run`` and logs a warning.
+    """
     run.finished_at = timezone.now()
+    found = _describe_outcome(run)
     with transaction.atomic():
-        run.save(
-            update_fields=[
-                "status",
-                "result",
-                "failure_reason",
-                "error",
-                "traceback",
-                "finished_at",
-            ]
+        stored = JobRun.objects.filter(pk=run.pk, status=JobRun.Status.RUNNING).update(
+            **{field: getattr(run, field) for field in _OUTCOME_FIELDS}
         )
         # Manual runs, and runs that have no job, are outside the schedule:
         # they leave the job's retries alone (SPEC §6.6, §6.8).
-        if run.job_id is not None and run.trigger != JobRun.Trigger.MANUAL:
+        if stored and run.job_id is not None and run.trigger != JobRun.Trigger.MANUAL:
             _retry_or_end_occurrence(run)
+    if not stored:
+        run.refresh_from_db(fields=_OUTCOME_FIELDS)  # DoesNotExist if deleted
+        logger.warning(
+            "Run %s of %r had already ended as %s; the outcome %s is dropped.",
+            run.pk,
+            run.job_type,
+            _describe_outcome(run),
+            found,
+            extra=log_extra(run),
+        )
+    return bool(stored)
+
+
+def _describe_outcome(run):
+    if run.failure_reason:
+        return f"{run.status} ({run.failure_reason})"
+    return run.status
 
 
 def _retry_or_end_occurrence(run):

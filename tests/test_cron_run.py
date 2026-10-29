@@ -18,6 +18,7 @@ HANDLERS = {
     "fail": "tests.handlers.fail",
     "countdown": "tests.handlers.countdown",
     "missing_module": "tests.no_such_module.handler",
+    "tick_meanwhile": "tests.handlers.tick_meanwhile",
 }
 
 pytestmark = [
@@ -452,6 +453,23 @@ def test_run_executes_inline_whatever_the_executor(form, cron_tools):
     assert code == 0
     assert JobRun.objects.get().pid == os.getpid()
     assert started_in == [(os.getpid(), threading.current_thread())]
+
+
+@pytest.mark.parametrize("form", ["ad hoc", "job"])
+def test_run_belongs_to_a_worker_so_a_tick_does_not_take_it_for_abandoned(form):
+    # Disabled, so that the tick has nothing of its own to run.
+    job = create_job(
+        job_type="tick_meanwhile", cron_expression="0 12 * * *", enabled=False
+    )
+    args = ["tick_meanwhile"] if form == "ad hoc" else ["--job", str(job.pk)]
+
+    code, _ = cron_run(*args)
+
+    run = JobRun.objects.get()
+    assert code == 0
+    assert run.status == JobRun.Status.SUCCEEDED
+    assert run.worker.pid == os.getpid()
+    assert run.worker.stopped_at is not None
 
 
 def test_runs_are_logged_as_any_run(caplog):

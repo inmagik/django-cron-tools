@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils.translation import gettext
 
 from django_cron_tools.execution import execute_run
+from django_cron_tools.liveness import running_worker
 from django_cron_tools.models import Job, JobRun, validate_job_type_and_kwargs
 from django_cron_tools.scheduler import start_manual_run
 
@@ -38,32 +39,35 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        if options["job"] is not None:
+        job_id, job_type = options["job"], options["job_type"]
+        if job_id is not None:
             if options["kwargs"] is not None:
                 raise CommandError(
                     "--kwargs cannot be used with --job: the job's kwargs are used."
                 )
-            run = self._start_job_run(options["job"])
         else:
             kwargs = "{}" if options["kwargs"] is None else options["kwargs"]
-            run = self._start_ad_hoc_run(options["job_type"], kwargs)
-        if run.status == JobRun.Status.RUNNING:
-            execute_run(run)
+            kwargs = self._valid_kwargs(job_type, kwargs)
+        # This process is the worker of its run. Its heartbeat keeps the run
+        # from being taken for abandoned while it executes (SPEC §7.4).
+        with running_worker(executor="sequential") as worker:
+            if job_id is not None:
+                run = self._start_job_run(job_id, worker)
+            else:
+                run = _start_ad_hoc_run(job_type, kwargs, worker)
+            if run.status == JobRun.Status.RUNNING:
+                execute_run(run)
         self._report(run)
 
-    def _start_job_run(self, job_id):
+    def _start_job_run(self, job_id, worker):
         """The job's manual run, started or skipped by the overlap rule."""
         try:
-            return start_manual_run(job_id)
+            return start_manual_run(job_id, worker=worker)
         except Job.DoesNotExist:
             self._refuse([gettext("Job %(job)s does not exist.") % {"job": job_id}])
 
-    def _start_ad_hoc_run(self, job_type, kwargs):
-        """A started run of ``job_type``, once ``kwargs`` pass SPEC §5.4 checks 3-6.
-
-        The run is created as running, not pending, so that no worker claims
-        it: it is this process's to execute.
-        """
+    def _valid_kwargs(self, job_type, kwargs):
+        """Decode ``kwargs``, once they pass SPEC §5.4 checks 3-6 for ``job_type``."""
         try:
             kwargs = _parse_kwargs(kwargs)
             validate_job_type_and_kwargs(job_type, kwargs)
@@ -73,12 +77,7 @@ class Command(BaseCommand):
                 for field, messages in exc.message_dict.items()
                 for message in messages
             )
-        return JobRun.objects.create(
-            job_type=job_type,
-            kwargs=kwargs,
-            status=JobRun.Status.RUNNING,
-            trigger=JobRun.Trigger.MANUAL,
-        )
+        return kwargs
 
     def _refuse(self, errors):
         """Print why there is no run to execute, and exit with 1."""
@@ -109,6 +108,21 @@ class Command(BaseCommand):
         )
         self.stdout.write(run.traceback, ending="")
         sys.exit(1)
+
+
+def _start_ad_hoc_run(job_type, kwargs, worker):
+    """A started run of ``job_type``, with no job, executed by ``worker``.
+
+    The run is created as running, not pending, so that no worker claims it:
+    it is this process's to execute.
+    """
+    return JobRun.objects.create(
+        job_type=job_type,
+        kwargs=kwargs,
+        status=JobRun.Status.RUNNING,
+        trigger=JobRun.Trigger.MANUAL,
+        worker=worker,
+    )
 
 
 def _parse_kwargs(value):
