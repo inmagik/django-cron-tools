@@ -667,7 +667,7 @@ Migrations start from a fresh `0001_initial`. The prototype's migrations are dis
 
 ### 13.5 Internationalisation
 
-User-facing strings (model and field verbose names, choices, admin labels, messages) are written in English and marked with `gettext_lazy` / `gettext`. An Italian translation (`locale/it`) ships with v1.
+User-facing strings (model and field verbose names, choices, admin labels, messages) are written in English and marked with `gettext_lazy` / `gettext`. v1 ships no translations. Catalogues under `locale/<lang>` are welcome as contributions.
 
 ### 13.6 System checks
 
@@ -700,7 +700,6 @@ User-facing strings (model and field verbose names, choices, admin labels, messa
 | Signals | Arguments and process of origin. |
 | Commands | Exit codes and output of all commands. |
 | Admin | Smoke tests for the changelist, change form and actions. |
-| Translations | Italian translations compile. |
 
 - **CI:** GitHub Actions running the matrix in §13.1 against SQLite and PostgreSQL, plus `ruff` for linting and formatting.
 
@@ -762,7 +761,6 @@ django_cron_tools/
   admin.py           # §11
   management/commands/cron_worker.py, cron_tick.py, cron_run.py, cron_health.py
   contrib/sentry/    # §10.3
-  locale/it/LC_MESSAGES/
   migrations/0001_initial.py
 ```
 
@@ -805,4 +803,4 @@ These decisions were taken while designing v1. Their rationale draws on several 
 | D29 | Django 4.2 stays supported until consumers upgrade. | Two known consumers still run 4.2. |
 | D30 | Field set and recalculation rules as in §4 and §6.9. | Counters such as `num_runs` and `last_run` are derived from `JobRun`. |
 | D31 | The spec does not reference internal projects; there is no migration guide in the repository. | The repository is public. Migration notes are too project-specific. |
-| D32 | Strings are translatable; an Italian translation ships with v1. | The primary maintainers and users are Italian. |
+| D32 | Strings are translatable; no translation ships with v1. | A single language would be arbitrary, and catalogues nobody on the team can review go stale as strings change. Marked strings keep adding languages cheap. |
