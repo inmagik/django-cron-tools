@@ -1,3 +1,4 @@
+import argparse
 import json
 import sys
 
@@ -33,19 +34,30 @@ class Command(BaseCommand):
             metavar="ID",
             help="Run this job's handler with the job's kwargs.",
         )
+        # Internal: the process executor's child executes a claimed run with
+        # it (SPEC §7.2). Hidden from --help, as it is not for manual use.
+        target.add_argument("--run", type=int, help=argparse.SUPPRESS)
         parser.add_argument(
             "--kwargs",
             help="The handler's kwargs, as a JSON object. Defaults to {}.",
         )
 
     def handle(self, *args, **options):
-        job_id, job_type = options["job"], options["job_type"]
-        if job_id is not None:
-            if options["kwargs"] is not None:
+        for target in ("job", "run"):
+            if options[target] is not None and options["kwargs"] is not None:
                 raise CommandError(
-                    "--kwargs cannot be used with --job: the job's kwargs are used."
+                    f"--kwargs cannot be used with --{target}: "
+                    f"the {target}'s kwargs are used."
                 )
-        else:
+        if options["run"] is not None:
+            # The run belongs to the worker of the parent process, whose
+            # heartbeat covers it (SPEC §7.2, §7.4).
+            run = self._running_run(options["run"])
+            execute_run(run)
+            self._report(run)
+            return
+        job_id, job_type = options["job"], options["job_type"]
+        if job_id is None:
             kwargs = "{}" if options["kwargs"] is None else options["kwargs"]
             kwargs = self._valid_kwargs(job_type, kwargs)
         # This process is the worker of its run. Its heartbeat keeps the run
@@ -58,6 +70,23 @@ class Command(BaseCommand):
             if run.status == JobRun.Status.RUNNING:
                 execute_run(run)
         self._report(run)
+
+    def _running_run(self, run_id):
+        """The run ``run_id``, which must be running: claimed and not yet ended."""
+        try:
+            run = JobRun.objects.select_related("job").get(pk=run_id)
+        except JobRun.DoesNotExist:
+            self._refuse([gettext("Run %(run)s does not exist.") % {"run": run_id}])
+        if run.status != JobRun.Status.RUNNING:
+            self._refuse(
+                [
+                    gettext(
+                        "Run %(run)s is %(status)s, not running: it cannot be executed."
+                    )
+                    % {"run": run_id, "status": run.status}
+                ]
+            )
+        return run
 
     def _start_job_run(self, job_id, worker):
         """The job's manual run, started or skipped by the overlap rule."""
