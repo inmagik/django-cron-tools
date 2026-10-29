@@ -1,7 +1,6 @@
 import copy
 import uuid
 from datetime import timedelta
-from zoneinfo import ZoneInfo
 
 import django
 from django.core.exceptions import ValidationError
@@ -12,8 +11,8 @@ from django.utils.translation import gettext_lazy as _
 
 from . import cron, registry
 from .conf import cron_settings
-from .exceptions import HandlerNotRegistered, InvalidKwargs
-from .invocation import check_kwargs
+from .exceptions import HandlerNotRegistered
+from .invocation import validate_job_type_and_kwargs
 
 # CheckConstraint's `check` argument was renamed to `condition` in Django 5.1.
 _CHECK_CONSTRAINT_CONDITION = "condition" if django.VERSION >= (5, 1) else "check"
@@ -31,7 +30,20 @@ def _schedule_fields_in(fields):
     return _SCHEDULE_FIELDS if fields is None else _SCHEDULE_FIELDS & set(fields)
 
 
-class JobManager(models.Manager):
+# The concluded jobs: one-shot jobs with no further runs scheduled (SPEC §2).
+_CONCLUDED = models.Q(run_at__isnull=False, next_run_at__isnull=True)
+
+
+class JobQuerySet(models.QuerySet):
+    def concluded(self):
+        """One-shot jobs with no further runs scheduled (SPEC §2)."""
+        return self.filter(_CONCLUDED)
+
+    def not_concluded(self):
+        return self.exclude(_CONCLUDED)
+
+
+class JobManager(models.Manager.from_queryset(JobQuerySet)):
     def schedule(self, job_type, *, cron=None, run_at=None, kwargs=None, **fields):
         """Create a recurring job (``cron``) or a one-shot job (``run_at``) (SPEC §9.1).
 
@@ -47,68 +59,6 @@ class JobManager(models.Manager):
             kwargs={} if kwargs is None else kwargs,
             **fields,
         )
-
-
-def validate_job_type_and_kwargs(job_type, kwargs):
-    """Check that ``kwargs`` can be passed to the handler of ``job_type``.
-
-    These are checks 3 to 6 of SPEC §5.4, in order, which saving a job and
-    ``cron_run`` share. The first check that fails raises ValidationError,
-    under ``job_type`` or ``kwargs``. The handler is imported.
-    """
-    handler = _clean_handler(job_type)
-    if not isinstance(kwargs, dict):
-        raise ValidationError(
-            {
-                "kwargs": ValidationError(
-                    _("The kwargs must be a JSON object."), code="not_a_dict"
-                )
-            }
-        )
-    if "context" in kwargs:
-        raise ValidationError(
-            {
-                "kwargs": ValidationError(
-                    _("'context' is reserved and cannot be a key of the kwargs."),
-                    code="reserved_key",
-                )
-            }
-        )
-    try:
-        check_kwargs(handler, kwargs)
-    except InvalidKwargs as exc:
-        raise ValidationError({"kwargs": exc}) from exc
-
-
-def _clean_handler(job_type):
-    """Return the handler of ``job_type``, or raise ValidationError on ``job_type``."""
-    try:
-        entry = registry.get_entry(job_type)
-    except HandlerNotRegistered:
-        raise ValidationError(
-            {
-                "job_type": ValidationError(
-                    _("%(job_type)r is not a registered job type."),
-                    code="not_registered",
-                    params={"job_type": job_type},
-                )
-            }
-        ) from None
-    try:
-        return entry.load()
-    except Exception as exc:  # importing runs arbitrary module code
-        raise ValidationError(
-            {
-                "job_type": ValidationError(
-                    _("The handler %(path)r cannot be imported: %(error)s."),
-                    code="not_importable",
-                    params={
-                        "path": entry.path,
-                        "error": f"{type(exc).__name__}: {exc}",
-                    },
-                )
-            }
-        ) from exc
 
 
 class Job(models.Model):
@@ -166,15 +116,22 @@ class Job(models.Model):
             label = str(registry.get_entry(self.job_type).label)
         except HandlerNotRegistered:
             label = self.job_type
+        schedule = self.describe_schedule(
+            lambda run_at: cron.localtime(run_at).strftime("%Y-%m-%d %H:%M")
+        )
+        return label if schedule is None else f"{label} ({schedule})"
+
+    def describe_schedule(self, format_run_at):
+        """The cron expression, or ``at <run_at>`` for a one-shot job.
+
+        ``format_run_at`` turns ``run_at`` into text. None if the job has
+        neither, as a job being edited may.
+        """
         if self.is_recurring:
-            return f"{label} ({self.cron_expression})"
+            return self.cron_expression
         if self.is_one_shot:
-            run_at = self.run_at.astimezone(ZoneInfo(cron_settings.TIME_ZONE))
-            return gettext("%(label)s (at %(run_at)s)") % {
-                "label": label,
-                "run_at": run_at.strftime("%Y-%m-%d %H:%M"),
-            }
-        return label
+            return gettext("at %(run_at)s") % {"run_at": format_run_at(self.run_at)}
+        return None
 
     def clean(self):
         """Check that the job can run, in the order of SPEC §5.4.
@@ -263,12 +220,13 @@ class Job(models.Model):
         when ``cron_expression`` or ``run_at`` is saved with a new value, or when
         ``enabled`` is saved going from false to true. Values are compared with
         those loaded from the database; values that were not recorded, such as
-        those of deferred fields, are read now.
+        those of deferred fields, or all of them for a job that bulk_create()
+        returned, are read now.
         """
         if self._state.adding or self.pk is None:
             return True
         names = _schedule_fields_in(update_fields)
-        stored = self._stored_schedule
+        stored = getattr(self, "_stored_schedule", {})
         if missing := names - stored.keys():
             row = type(self)._base_manager.using(self._state.db).filter(pk=self.pk)
             stored = {**stored, **row.values(*missing).get()}
@@ -291,7 +249,10 @@ class Job(models.Model):
 
     @property
     def is_concluded(self):
-        """A one-shot job with no further runs scheduled (SPEC §2)."""
+        """A one-shot job with no further runs scheduled (SPEC §2).
+
+        This is what JobQuerySet.concluded() selects.
+        """
         return self.is_one_shot and self.next_run_at is None
 
     def run_now(self):
@@ -300,12 +261,16 @@ class Job(models.Model):
         The handler never runs in the calling process. The schedule is left
         alone, so this works on disabled and concluded jobs too.
         """
-        return JobRun.objects.create(
-            job=self,
-            job_type=self.job_type,
-            kwargs=copy.deepcopy(self.kwargs),
-            status=JobRun.Status.PENDING,
-            trigger=JobRun.Trigger.MANUAL,
+        return JobRun.objects.create_for(
+            self, status=JobRun.Status.PENDING, trigger=JobRun.Trigger.MANUAL
+        )
+
+    def run_in_progress(self):
+        """The oldest of the job's runs that are running, or None."""
+        return (
+            self.runs.filter(status=JobRun.Status.RUNNING)
+            .order_by("created_at")
+            .first()
         )
 
 
@@ -321,12 +286,20 @@ class WorkerQuerySet(models.QuerySet):
         """The workers alive at ``now``: not stopped, and seen within WORKER_TIMEOUT."""
         return self.filter(stopped_at=None, last_seen_at__gte=_seen_alive_since(now))
 
+    def schedulers(self):
+        """The workers of ``cron_worker`` and ``cron_tick``, which claim work."""
+        return self.filter(is_scheduler=True)
+
 
 class Worker(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     hostname = models.CharField(_("hostname"), max_length=255)
     pid = models.PositiveIntegerField(_("PID"))
     executor = models.CharField(_("executor"), max_length=20)
+    # False for the worker of cron_run, which executes only its own run: its
+    # heartbeat keeps that run from being taken for abandoned (SPEC §7.4), but
+    # it claims nothing, so it does not count as a live scheduler (SPEC §8.4).
+    is_scheduler = models.BooleanField(_("scheduler"), default=True)
     started_at = models.DateTimeField(_("started at"))
     last_seen_at = models.DateTimeField(_("last seen at"), db_index=True)
     stopped_at = models.DateTimeField(_("stopped at"), null=True, blank=True)
@@ -347,6 +320,17 @@ class Worker(models.Model):
     def is_alive(self):
         """Not stopped, and seen within WORKER_TIMEOUT (SPEC §4.3)."""
         return self.stopped_at is None and self.last_seen_at >= _seen_alive_since()
+
+
+class JobRunManager(models.Manager):
+    def create_for(self, job, **fields):
+        """Create a run of ``job``, with snapshots of its job type and kwargs.
+
+        ``fields`` are the run's other fields (SPEC §4.2).
+        """
+        return self.create(
+            job=job, job_type=job.job_type, kwargs=copy.deepcopy(job.kwargs), **fields
+        )
 
 
 class JobRun(models.Model):
@@ -407,6 +391,8 @@ class JobRun(models.Model):
     )
     pid = models.PositiveIntegerField(_("PID"), null=True, blank=True)
 
+    objects = JobRunManager()
+
     class Meta:
         verbose_name = _("job run")
         verbose_name_plural = _("job runs")
@@ -422,3 +408,10 @@ class JobRun(models.Model):
             "id": self.pk,
             "job_type": self.job_type,
         }
+
+    @property
+    def duration(self):
+        """How long the run took, as a timedelta, or None until it has finished."""
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return self.finished_at - self.started_at

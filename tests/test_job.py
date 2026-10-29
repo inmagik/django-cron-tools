@@ -324,6 +324,19 @@ def test_job_loaded_with_deferred_fields_is_compared_with_the_stored_values(
     assert save_at(at(13, 30), job, **changes).next_run_at == next_run_at
 
 
+@pytest.mark.parametrize(
+    "changes, next_run_at",
+    [({"name": "Renamed"}, None), ({"cron_expression": "45 * * * *"}, at(12, 45))],
+)
+def test_job_created_by_bulk_create_is_compared_with_the_stored_values(
+    changes, next_run_at
+):
+    # bulk_create() bypasses save(), so the job has no next_run_at.
+    [job] = Job.objects.bulk_create([Job(job_type="echo", cron_expression="0 * * * *")])
+
+    assert save_at(at(12, 10), job, **changes).next_run_at == next_run_at
+
+
 def test_job_saved_after_a_claim_does_not_bring_back_the_claimed_occurrence():
     job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
     job = Job.objects.get(pk=job.pk)

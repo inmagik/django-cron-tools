@@ -1,12 +1,15 @@
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
 import pytest
 import time_machine
 from django.test import override_settings
+from django.utils import timezone as django_timezone
 
 from django_cron_tools.models import Job, JobRun
 from django_cron_tools.scheduler import run_due_jobs
+from tests import handlers as test_handlers
 
 HANDLERS = {
     "echo": "tests.handlers.echo",
@@ -17,6 +20,7 @@ HANDLERS = {
     "not_a_number": "tests.handlers.not_a_number",
     "fail": "tests.handlers.fail",
     "unrepresentable": "tests.handlers.unrepresentable",
+    "take_minutes": "tests.handlers.take_minutes",
 }
 
 # Sequential runs execute in the test's thread, so they see its transaction.
@@ -97,6 +101,17 @@ def test_worker_of_the_pass_is_stopped_when_the_pass_ends():
     assert run.worker.stopped_at is not None
 
 
+def test_pass_with_a_now_days_ahead_of_the_clock_keeps_its_own_worker():
+    # Retention runs at the pass's now, two days after the worker was last seen.
+    job = Job.objects.create(job_type="echo", run_at=django_timezone.now())
+
+    [run] = run_due_jobs(now=job.run_at + timedelta(days=2))
+
+    assert run.status == JobRun.Status.SUCCEEDED
+    run.worker.refresh_from_db()
+    assert run.worker.stopped_at is not None
+
+
 def test_missed_occurrences_produce_one_run_for_the_oldest():
     job = create_job(at(10, 0, 30), job_type="echo", cron_expression="0 * * * *")
 
@@ -123,6 +138,57 @@ def test_due_jobs_run_in_next_run_at_order():
     runs = run_due_jobs(now=at(11, 5))
 
     assert [run.job for run in runs] == [half_past, hourly]
+
+
+@pytest.fixture
+def traveller():
+    """Freeze the clock for ``take_minutes`` to move, at a time unrelated to ``now``."""
+    with time_machine.travel(at(8, day=20), tick=False) as traveller:
+        test_handlers.traveller = traveller
+        yield traveller
+    test_handlers.traveller = None
+
+
+def test_job_claimed_after_a_long_run_moves_on_from_the_time_of_its_claim(traveller):
+    slow = create_job(
+        at(9, 59, 30), job_type="take_minutes", run_at=at(10), kwargs={"minutes": 6}
+    )
+    every_minute = create_job(
+        at(9, 59, 30), job_type="echo", cron_expression="* * * * *"
+    )
+
+    runs = run_due_jobs(now=at(10, 0, 30))
+
+    # The slow run took 6 minutes, so the job was claimed at 10:06:30.
+    assert [run.job for run in runs] == [slow, every_minute]
+    every_minute.refresh_from_db()
+    assert every_minute.next_run_at == at(10, 7)
+
+
+def test_job_with_an_invalid_stored_cron_expression_is_left_unscheduled(caplog):
+    broken = create_job(at(9), job_type="echo", cron_expression="0 10 * * *")
+    # update() bypasses the validation of save().
+    Job.objects.filter(pk=broken.pk).update(cron_expression="0 10 * *")
+    other = create_job(at(9), job_type="echo", run_at=at(10, 0, 1))
+
+    with caplog.at_level(logging.ERROR, logger="django_cron_tools"):
+        runs = run_due_jobs(now=at(10, 5))
+        assert run_due_jobs(now=at(10, 6)) == []
+
+    assert [(run.job, run.status) for run in runs] == [(other, JobRun.Status.SUCCEEDED)]
+    broken.refresh_from_db()
+    assert broken.next_run_at is None
+    [record] = caplog.records
+    assert (record.levelno, record.job_id, record.job_type) == (
+        logging.ERROR,
+        broken.pk,
+        "echo",
+    )
+    assert record.getMessage() == (
+        f"Job {broken.pk} of 'echo' cannot be scheduled, and will not run "
+        "until its cron expression is fixed: '0 10 * *' is not a valid cron "
+        "expression."
+    )
 
 
 def test_disabled_job_does_not_run():

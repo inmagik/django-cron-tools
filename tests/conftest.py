@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import signal
 import subprocess
@@ -12,6 +13,47 @@ ROOT = Path(__file__).resolve().parent.parent
 
 # Seconds to wait for a command started by a test to exit.
 COMMAND_TIMEOUT = 30
+
+
+class _ExecutorErrors(logging.Handler):
+    """Collects the records of ``django_cron_tools.executors``, which are errors."""
+
+    def __init__(self):
+        super().__init__()
+        self.records = []
+
+    def emit(self, record):
+        if record.name == "django_cron_tools.executors":
+            self.records.append(record)
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "executor_errors: the test expects a pool thread to fail to execute a run",
+    )
+
+
+@pytest.fixture(autouse=True)
+def runs_could_be_executed(request):
+    """Fail the test if a pool thread could not execute or supervise a run.
+
+    The executors only log that error, which a test would not notice: for
+    instance, a thread run cannot see the test's transaction, so it fails to
+    record its start, and the test could pass all the same. The handler is on
+    the root logger, as the library's loggers must have none. A test that
+    expects the error is marked ``executor_errors``.
+    """
+    errors = _ExecutorErrors()
+    root = logging.getLogger()
+    root.addHandler(errors)
+    yield
+    root.removeHandler(errors)
+    if errors.records and not request.node.get_closest_marker("executor_errors"):
+        pytest.fail(
+            "A pool thread could not execute or supervise a run:\n"
+            + "\n".join(logging.Formatter().format(r) for r in errors.records)
+        )
 
 
 @pytest.fixture

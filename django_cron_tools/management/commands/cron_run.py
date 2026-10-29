@@ -6,9 +6,11 @@ from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.utils.translation import gettext
 
+from django_cron_tools.conf import Executor
 from django_cron_tools.execution import execute_run
+from django_cron_tools.invocation import validate_job_type_and_kwargs
 from django_cron_tools.liveness import running_worker
-from django_cron_tools.models import Job, JobRun, validate_job_type_and_kwargs
+from django_cron_tools.models import Job, JobRun
 from django_cron_tools.scheduler import start_manual_run
 
 
@@ -61,8 +63,9 @@ class Command(BaseCommand):
             kwargs = "{}" if options["kwargs"] is None else options["kwargs"]
             kwargs = self._valid_kwargs(job_type, kwargs)
         # This process is the worker of its run. Its heartbeat keeps the run
-        # from being taken for abandoned while it executes (SPEC §7.4).
-        with running_worker(executor="sequential") as worker:
+        # from being taken for abandoned while it executes (SPEC §7.4). It is
+        # no scheduler, so it does not make the scheduler look alive (§8.4).
+        with running_worker(executor=Executor.SEQUENTIAL, is_scheduler=False) as worker:
             if job_id is not None:
                 run = self._start_job_run(job_id, worker)
             else:

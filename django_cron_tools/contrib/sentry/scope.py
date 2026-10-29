@@ -31,6 +31,6 @@ def _schedule(job):
     """The job's cron expression, or its ``run_at`` for a one-shot job."""
     if job is None:
         return None
-    if job.cron_expression is not None:
+    if job.is_recurring:
         return job.cron_expression
     return job.run_at.isoformat()

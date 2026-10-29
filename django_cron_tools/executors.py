@@ -9,10 +9,10 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from django import db
 
 from . import registry
-from .conf import cron_settings
+from .conf import Executor, cron_settings
 from .context import log_extra
 from .exceptions import ChildProcessFailed, HandlerNotRegistered, RunTimeout
-from .execution import _run_wrappers, execute_run, record_failure
+from .execution import execute_run, record_failure_outside_run
 from .models import JobRun
 
 logger = logging.getLogger(__name__)
@@ -34,11 +34,12 @@ def timeout_for(run):
         return cron_settings.DEFAULT_TIMEOUT
 
 
-class Executors:
-    """The executors of one worker process, sharing its capacity (SPEC §7.2).
+class ExecutionPool:
+    """Where the runs of one worker process execute, within its capacity (SPEC §7.2).
 
-    The capacity is ``MAX_WORKERS`` concurrent runs, across all executors. A
-    worker claims a run only when there is free capacity to execute it.
+    Each run executes with its executor, the strategy of SPEC §2. The capacity
+    is ``MAX_WORKERS`` concurrent runs, across all executors. A worker claims
+    a run only when there is free capacity to execute it.
     """
 
     def __init__(self):
@@ -83,13 +84,13 @@ class Executors:
         child has exited and its failure, if any, is recorded.
         """
         executor = executor_for(run)
-        if executor == "thread":
+        if executor == Executor.THREAD:
             self._in_flight.add(self._threads.submit(_in_thread, execute_run, run))
-        elif executor == "process":
+        elif executor == Executor.PROCESS:
             try:
                 child = _Child(run)
             except OSError as exc:
-                _fail(
+                record_failure_outside_run(
                     run,
                     JobRun.FailureReason.EXCEPTION,
                     exc,
@@ -113,7 +114,7 @@ class Executors:
         children = [child for child in self._children if child.is_alive()]
         for child in children:
             child.stopped = True
-        _stop(children)
+        _terminate(children)
 
 
 def _in_thread(work, run):
@@ -141,7 +142,7 @@ class _Child:
             [*cron_settings.PROCESS_COMMAND, "--run", str(run.pk)],
             start_new_session=True,
         )
-        # Whether Executors.stop_children() stopped it.
+        # Whether ExecutionPool.stop_children() stopped it.
         self.stopped = False
 
     def is_alive(self):
@@ -158,7 +159,7 @@ class _Child:
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
-            _stop([self])
+            _terminate([self])
             reason = JobRun.FailureReason.TIMEOUT
             exception = RunTimeout(f"The run exceeded its timeout of {timeout}s.")
             error = None
@@ -170,10 +171,10 @@ class _Child:
             exception = ChildProcessFailed(error)
         run.refresh_from_db()
         if run.status == JobRun.Status.RUNNING:
-            _fail(run, reason, exception, error=error)
+            record_failure_outside_run(run, reason, exception, error=error)
 
 
-def _stop(children):
+def _terminate(children):
     """Send SIGTERM to ``children``, then SIGKILL to those alive after KILL_GRACE."""
     for child in children:
         child.process.terminate()
@@ -184,13 +185,3 @@ def _stop(children):
         except subprocess.TimeoutExpired:
             child.process.kill()
             child.process.wait()
-
-
-def _fail(run, reason, exception, formatted_traceback="", error=None):
-    """Record a failure of ``run`` that its child did not record.
-
-    It is recorded inside the run wrappers, as if the child had recorded it
-    (SPEC §10.3).
-    """
-    with _run_wrappers(run):
-        record_failure(run, reason, exception, formatted_traceback, error=error)

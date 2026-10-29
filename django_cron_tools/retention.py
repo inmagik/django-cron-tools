@@ -35,9 +35,7 @@ def run_retention(now=None, *, batch_size=BATCH_SIZE):
     # below would otherwise delete, leaving only updated_at to go by.
     _delete_in_batches(_expired_jobs(cutoff), batch_size)
     _delete_in_batches(_expired_runs(cutoff), batch_size)
-    _delete_in_batches(
-        Worker.objects.filter(last_seen_at__lt=now - WORKER_RETENTION), batch_size
-    )
+    _delete_in_batches(_expired_workers(now), batch_size)
 
 
 def _expired_runs(cutoff):
@@ -56,11 +54,20 @@ def _expired_jobs(cutoff):
     # "No pending or running run, and the last run finished before the
     # cutoff" means no run without a finished_at before the cutoff: pending
     # and running runs have no finished_at.
-    return Job.objects.filter(
+    return Job.objects.concluded().filter(
         ~Exists(runs.filter(Q(finished_at__isnull=True) | Q(finished_at__gte=cutoff))),
         Q(Exists(runs)) | Q(updated_at__lt=cutoff),
-        run_at__isnull=False,
-        next_run_at__isnull=True,
+    )
+
+
+def _expired_workers(now):
+    """Workers last seen more than WORKER_RETENTION before ``now``.
+
+    A worker alive by the clock is kept, whatever ``now`` is: a pass with a
+    ``now`` injected days ahead, for tests, must not delete its own worker.
+    """
+    return Worker.objects.filter(last_seen_at__lt=now - WORKER_RETENTION).exclude(
+        pk__in=Worker.objects.alive()
     )
 
 

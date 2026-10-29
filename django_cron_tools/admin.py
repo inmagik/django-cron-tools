@@ -6,26 +6,24 @@ models related to Job, or unregister them.
 
 import inspect
 import json
-from zoneinfo import ZoneInfo
 
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
-from django.db.models import BLANK_CHOICE_DASH, OuterRef, Q, Subquery
+from django.db.models import BLANK_CHOICE_DASH, OuterRef, Subquery
 from django.forms.fields import InvalidJSONInput
 from django.forms.models import BaseInlineFormSet
 from django.template.defaultfilters import linebreaks_filter
 from django.urls import reverse
-from django.utils import formats, timezone
+from django.utils import formats
 from django.utils.html import format_html, format_html_join
 from django.utils.translation import gettext, ngettext
 from django.utils.translation import gettext_lazy as _
 
 from . import cron, registry
-from .conf import cron_settings
 from .exceptions import HandlerNotRegistered
-from .invocation import kwargs_signature
-from .models import Job, JobRun, Worker, _clean_handler
+from .invocation import clean_handler, kwargs_signature
+from .models import Job, JobRun, Worker
 
 # How many occurrences the change form of a recurring job shows (SPEC §11.1).
 UPCOMING_RUNS = 5
@@ -58,11 +56,11 @@ def job_type_choices(stored=()):
     ]
 
 
-def run_duration(run):
-    """How long ``run`` took, as ``H:MM:SS.s``, or None until it has finished."""
-    if run.started_at is None or run.finished_at is None:
+def format_duration(duration):
+    """``duration``, a timedelta, as ``H:MM:SS.s``; None for None."""
+    if duration is None:
         return None
-    tenths = round((run.finished_at - run.started_at).total_seconds() * 10)
+    tenths = round(duration.total_seconds() * 10)
     seconds, tenth = divmod(tenths, 10)
     minutes, second = divmod(seconds, 60)
     hours, minute = divmod(minutes, 60)
@@ -71,7 +69,7 @@ def run_duration(run):
 
 def in_cron_zone(value):
     """``value`` as a date and time in the zone cron expressions use (SPEC §6.1)."""
-    local = timezone.localtime(value, ZoneInfo(cron_settings.TIME_ZONE))
+    local = cron.localtime(value)
     return f"{formats.localize(local)} {local.tzname()}"
 
 
@@ -107,13 +105,12 @@ class JobStateListFilter(admin.SimpleListFilter):
         ]
 
     def queryset(self, request, queryset):
-        concluded = Q(run_at__isnull=False, next_run_at__isnull=True)
         if self.value() == "enabled":
-            return queryset.filter(enabled=True).exclude(concluded)
+            return queryset.filter(enabled=True).not_concluded()
         if self.value() == "disabled":
-            return queryset.filter(enabled=False).exclude(concluded)
+            return queryset.filter(enabled=False).not_concluded()
         if self.value() == "concluded":
-            return queryset.filter(concluded)
+            return queryset.concluded()
         return queryset
 
 
@@ -219,7 +216,7 @@ class JobRunInline(admin.TabularInline):
 
     @admin.display(description=_("duration"))
     def duration(self, run):
-        return run_duration(run)
+        return format_duration(run.duration)
 
 
 @admin.register(Job)
@@ -286,11 +283,7 @@ class JobAdmin(admin.ModelAdmin):
 
     @admin.display(description=_("schedule"))
     def schedule(self, job):
-        if job.is_recurring:
-            return job.cron_expression
-        if job.is_one_shot:
-            return gettext("at %(run_at)s") % {"run_at": in_cron_zone(job.run_at)}
-        return None
+        return job.describe_schedule(in_cron_zone)
 
     @admin.display(description=_("next run at"), ordering="next_run_at")
     def next_run(self, job):
@@ -314,7 +307,7 @@ class JobAdmin(admin.ModelAdmin):
         if not job.job_type:
             return None
         try:
-            handler = _clean_handler(job.job_type)
+            handler = clean_handler(job.job_type)
         except ValidationError as exc:
             return " ".join(exc.messages)
         path = registry.get_entry(job.job_type).path
@@ -359,7 +352,7 @@ class JobAdmin(admin.ModelAdmin):
         for job in queryset:
             job.run_now()
             count += 1
-        if Worker.objects.alive().exists():
+        if Worker.objects.schedulers().alive().exists():
             message = ngettext(
                 "Requested %(count)d run.", "Requested %(count)d runs.", count
             )
@@ -463,7 +456,7 @@ class JobRunAdmin(admin.ModelAdmin):
 
     @admin.display(description=_("duration"))
     def duration(self, run):
-        return run_duration(run)
+        return format_duration(run.duration)
 
     @admin.display(description=_("traceback"))
     def formatted_traceback(self, run):
@@ -478,6 +471,7 @@ class WorkerAdmin(admin.ModelAdmin):
         "hostname",
         "pid",
         "executor",
+        "is_scheduler",
         "started_at",
         "last_seen_at",
         "stopped_at",

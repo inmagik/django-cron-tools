@@ -11,5 +11,6 @@ class CronToolsSentryConfig(AppConfig):
     label = "django_cron_tools_sentry"
     verbose_name = _("Cron tools Sentry integration")
 
-    def wrap_cron_run(self, run):
+    def _wrap_cron_run(self, run):
+        # The library's internal run-wrapping hook (execution._run_wrappers).
         return run_scope(run)

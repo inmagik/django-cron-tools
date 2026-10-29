@@ -17,7 +17,7 @@ The examples on this page build on the [quickstart](../README.md#quickstart).
 2. claims pending manual runs, then due jobs, while it has free capacity (`MAX_WORKERS`), and hands each run to its executor;
 3. deletes old runs once an hour ([Retention](observability.md#run-history-and-retention)).
 
-`python manage.py cron_tick` does one pass: it fails abandoned runs, then claims and executes manual runs and due jobs until none remain, waits for all of them to finish, runs retention and exits. Run it every minute. Its exit code does not reflect the outcome of the runs: check them in the admin or with [signals](observability.md#signals).
+`python manage.py cron_tick` does one pass: it fails abandoned runs, then claims and executes the manual runs requested before it started and the jobs due then, until none remain, waits for all of them to finish, runs retention and exits. Run it every minute. Its exit code does not reflect the outcome of the runs: check them in the admin or with [signals](observability.md#signals).
 
 Prefer `cron_worker` where a long-running process is possible:
 
@@ -93,9 +93,9 @@ On SIGTERM or SIGINT, `cron_worker`:
 4. fails the runs that are still in progress, with reason `interrupted`; the job's [retries](scheduling.md#retries) apply;
 5. exits with code 0.
 
-A `sequential` run still executing when the grace period ends is interrupted by a `KeyboardInterrupt` raised in the handler. A `thread` run cannot be stopped: it is recorded as `interrupted`, and ends when the process exits.
+A `sequential` run executes in the worker's main thread, which cannot stop it: one in progress when the signal arrives finishes first, however long it takes, and the shutdown goes on from there. A `thread` run cannot be stopped either: one still executing when the grace period ends is recorded as `interrupted`, and ends when the process exits.
 
-**Give the worker more than `SHUTDOWN_GRACE + KILL_GRACE` seconds to stop** before your process manager kills it: more than 40 seconds with the defaults. A worker killed earlier cannot record its runs as `interrupted`. They stay `running` until another scheduler process finds them abandoned, `WORKER_TIMEOUT` seconds after the worker's last heartbeat.
+**Give the worker more than `SHUTDOWN_GRACE + KILL_GRACE` seconds to stop** before your process manager kills it: more than 40 seconds with the defaults, plus the duration of your longest `sequential` run if you use that executor. A worker killed earlier cannot record its runs as `interrupted`. They stay `running` until another scheduler process finds them abandoned, `WORKER_TIMEOUT` seconds after the worker's last heartbeat.
 
 ## Worker liveness
 
@@ -103,7 +103,7 @@ Each scheduler process records a heartbeat in its worker row every `HEARTBEAT_IN
 
 Liveness compares timestamps written by different hosts, so keep their clocks synchronised. If a worker cannot reach the database for longer than `WORKER_TIMEOUT`, other workers may take its runs for abandoned. When such a run then ends, the first outcome recorded stands, and the later one is dropped with a warning in the logs.
 
-`cron_health` tells whether some worker has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
+`cron_health` tells whether some scheduler process has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
 
 ## docker-compose
 
@@ -164,7 +164,7 @@ spec:
 
 - More than one replica is safe, and keeps jobs running while a pod restarts.
 - `terminationGracePeriodSeconds` must exceed `SHUTDOWN_GRACE + KILL_GRACE` ([Shutdown](#shutdown)). Kubernetes' default is 30 seconds.
-- `cron_health` succeeds if *any* worker sent a heartbeat recently, not necessarily the one in this pod: it checks the scheduler as a whole.
+- `cron_health` succeeds if *any* scheduler process sent a heartbeat recently, not necessarily the one in this pod: it checks the scheduler as a whole.
 
 The alternative is a CronJob that runs `cron_tick` every minute. Allow concurrent jobs: overlapping ticks are safe.
 

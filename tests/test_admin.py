@@ -247,7 +247,7 @@ def messages_of(response):
     ]
 
 
-def create_worker(last_seen_at, stopped_at=None):
+def create_worker(last_seen_at, stopped_at=None, **fields):
     return Worker.objects.create(
         hostname="worker-host",
         pid=4242,
@@ -255,6 +255,7 @@ def create_worker(last_seen_at, stopped_at=None):
         started_at=last_seen_at,
         last_seen_at=last_seen_at,
         stopped_at=stopped_at,
+        **fields,
     )
 
 
@@ -281,6 +282,18 @@ def test_run_now_action_warns_when_no_worker_is_alive(admin_client, now):
     response = run_action(admin_client, "run_now", job)
 
     assert job.runs.count() == 1
+    assert messages_of(response) == [
+        ("warning", "Requested 1 run, but no worker is alive to execute it.")
+    ]
+
+
+def test_run_now_action_does_not_count_the_worker_of_cron_run(admin_client, now):
+    # cron_run's worker executes only its own run.
+    create_worker(last_seen_at=NOW, is_scheduler=False)
+    job = Job.objects.schedule("echo", cron="0 * * * *")
+
+    response = run_action(admin_client, "run_now", job)
+
     assert messages_of(response) == [
         ("warning", "Requested 1 run, but no worker is alive to execute it.")
     ]
@@ -805,6 +818,14 @@ def test_worker_changelist_shows_whether_each_worker_is_alive(admin_client, now)
         last_seen_at=at(9),
         stopped_at=at(9),
     )
+    Worker.objects.create(
+        hostname="cron-run-host",
+        pid=8,
+        executor="sequential",
+        is_scheduler=False,
+        started_at=NOW,
+        last_seen_at=NOW,
+    )
 
     response = admin_client.get(url("worker_changelist"))
 
@@ -814,12 +835,17 @@ def test_worker_changelist_shows_whether_each_worker_is_alive(admin_client, now)
         "Hostname": "worker-host",
         "PID": "4242",
         "Executor": "thread",
+        "Scheduler": "True",
         "Started at": "Jan. 1, 2026, 9:30 a.m.",
         "Last seen at": "Jan. 1, 2026, 9:30 a.m.",
         "Stopped at": "-",
         "Alive": "True",
     }
     assert rows["old-host"]["Alive"] == "False"
+    assert (rows["cron-run-host"]["Scheduler"], rows["cron-run-host"]["Alive"]) == (
+        "False",
+        "True",
+    )
 
 
 def test_workers_can_be_viewed_but_not_added_or_changed(admin_client, now):

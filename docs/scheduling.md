@@ -77,7 +77,7 @@ Traceback (most recent call last):
 django.core.exceptions.ValidationError: {'job_type': ["'backup' is not a registered job type."]}
 ```
 
-**`QuerySet.update()`, `bulk_create()`, `bulk_update()` and raw SQL bypass validation.** They also bypass the computation of `next_run_at`, which happens in `save()`: a job created with `bulk_create()` has no `next_run_at` and never runs, and a `cron_expression` changed with `update()` keeps the old `next_run_at`, so the job runs once more on the old schedule. Before each run, the executing process checks the job type and the kwargs again ([Validating arguments](handlers.md#validating-arguments)), but not the schedule: once a job with an invalid cron expression is due, every scheduler pass fails when it reaches it, `cron_worker` exits with an error, and the jobs due after it do not run until the expression is fixed. To change several jobs, save them one by one:
+**`QuerySet.update()`, `bulk_create()`, `bulk_update()` and raw SQL bypass validation.** They also bypass the computation of `next_run_at`, which happens in `save()`: a job created with `bulk_create()` has no `next_run_at` and never runs, and a `cron_expression` changed with `update()` keeps the old `next_run_at`, so the job runs once more on the old schedule. Saving such a job later does not repair it, since `save()` computes `next_run_at` only when the schedule changes ([Changing a job](#changing-disabling-and-deleting-jobs)). Before each run, the executing process checks the job type and the kwargs again ([Validating arguments](handlers.md#validating-arguments)). A job whose cron expression is invalid does not run: when it is next due, the scheduler empties its `next_run_at` and logs an error, and the job stays unscheduled until a `save()` gives it a valid expression. To create or change several jobs, save them one by one:
 
 ```pycon
 >>> from django_cron_tools.models import Job
@@ -235,6 +235,7 @@ Manual runs:
 - work on disabled and concluded jobs too;
 - leave `next_run_at` and `retry_count` unchanged, and are never retried;
 - follow the [overlap](#overlap) rule;
+- are claimed by the first scheduler pass that starts after they are requested: a run requested during a pass of `cron_tick`, for instance by a handler, waits for the next tick;
 - stay pending while no scheduler is running.
 
 The admin's *Run now* action calls `run_now()` for the selected jobs. To run a job in your terminal instead, and see its result there, use [`cron_run --job`](observability.md#running-a-handler-by-hand-cron_run).

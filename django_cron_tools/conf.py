@@ -2,12 +2,20 @@ import copy
 import sys
 
 from django.conf import settings
+from django.db.models import TextChoices
 
-EXECUTORS = ("sequential", "thread", "process")
+
+class Executor(TextChoices):
+    """The strategies that execute runs (SPEC §2, §7.2)."""
+
+    SEQUENTIAL = "sequential"
+    THREAD = "thread"
+    PROCESS = "process"
+
 
 DEFAULTS = {
     "HANDLERS": {},
-    "EXECUTOR": "thread",
+    "EXECUTOR": Executor.THREAD.value,
     "MAX_WORKERS": 4,
     "POLL_INTERVAL": 10,
     "HEARTBEAT_INTERVAL": 15,
@@ -35,7 +43,7 @@ class CronToolsSettings:
             value = copy.deepcopy(DEFAULTS[name])
         if name == "TIME_ZONE" and value is None:
             return settings.TIME_ZONE
-        if name == "MAX_WORKERS" and self.EXECUTOR == "sequential":
+        if name == "MAX_WORKERS" and self.EXECUTOR == Executor.SEQUENTIAL:
             return 1
         return value
 

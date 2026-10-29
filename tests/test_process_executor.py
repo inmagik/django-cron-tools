@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from django.db import connections
 
-from django_cron_tools.executors import Executors
+from django_cron_tools.executors import ExecutionPool
 from django_cron_tools.models import Job, JobRun
 from django_cron_tools.scheduler import run_due_jobs
 
@@ -323,11 +323,11 @@ def test_stopped_children_leave_their_runs_running_for_the_shutdown(
         scheduled_for=NOW,
     )
 
-    with Executors() as executors:
-        executors.submit(run)
+    with ExecutionPool() as pool:
+        pool.submit(run)
         eventually(lambda: signals_sent() != [])
         started = time.monotonic()
-        executors.stop_children()
+        pool.stop_children()
         stopped_in = time.monotonic() - started
 
     assert stopped_in < 30

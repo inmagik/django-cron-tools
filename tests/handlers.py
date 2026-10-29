@@ -1,6 +1,7 @@
+import io
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, connections
@@ -205,3 +206,29 @@ def tick_meanwhile():
     from django_cron_tools.scheduler import run_due_jobs
 
     run_due_jobs()
+
+
+# The time_machine traveller of the test, which ``take_minutes`` moves.
+traveller = None
+
+
+def take_minutes(minutes):
+    """Take ``minutes`` minutes by the test's clock, as a long run would."""
+    traveller.shift(timedelta(minutes=minutes))
+
+
+def request_another_run(context, limit):
+    """Ask for another run of the run's job, until the job has had ``limit`` runs."""
+    if context.job.runs.count() < limit:
+        context.job.run_now()
+
+
+def check_health():
+    """Return the exit code of ``cron_health``, run while this run executes."""
+    from django.core.management import call_command
+
+    try:
+        call_command("cron_health", stdout=io.StringIO())
+    except SystemExit as exc:
+        return exc.code
+    return 0

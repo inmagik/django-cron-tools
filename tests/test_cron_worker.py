@@ -13,8 +13,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from django.utils import timezone as django_timezone
 
-from django_cron_tools.executors import Executors
+from django_cron_tools.executors import ExecutionPool
 from django_cron_tools.models import Job, JobRun, Worker
+from django_cron_tools.scheduler import run_due_jobs
 from django_cron_tools.worker import WorkerLoop
 
 HANDLERS = {
@@ -178,7 +179,48 @@ def test_shutdown_waits_for_runs_that_end_within_the_grace_and_claims_nothing_ne
     assert not waiting.runs.exists()
 
 
-@pytest.mark.parametrize("executor", ["thread", "process", "sequential"])
+def test_sequential_run_still_executing_after_the_grace_ends_before_the_shutdown(
+    cron_tools, start_worker, signals_sent
+):
+    cron_tools(EXECUTOR="sequential", SHUTDOWN_GRACE=0.2)
+    job = Job.objects.create(job_type="sleep", run_at=PAST, kwargs={"seconds": 2})
+
+    worker = start_worker()
+    wait_until(lambda: signals_sent() != [])  # job_started
+
+    assert worker.stop() == 0, worker.output()
+    [run] = job.runs.all()
+    row = Worker.objects.get(pid=worker.pid)
+    assert run.status == JobRun.Status.SUCCEEDED
+    assert run.finished_at <= row.stopped_at
+    assert signals_sent() == [
+        ("job_started", worker.pid, run.pk, None),
+        ("job_succeeded", worker.pid, run.pk, None),
+    ]
+
+
+def test_sequential_run_of_a_worker_killed_while_stopping_is_found_abandoned(
+    cron_tools, start_worker, signals_sent
+):
+    cron_tools(EXECUTOR="sequential", SHUTDOWN_GRACE=0.2, WORKER_TIMEOUT=1)
+    job = Job.objects.create(job_type="sleep", run_at=PAST, kwargs={"seconds": 60})
+    worker = start_worker()
+    wait_until(lambda: signals_sent() != [])  # job_started
+
+    # As a process manager does when the worker outlives its grace period.
+    worker.process.send_signal(signal.SIGTERM)
+    assert worker.stop(signal.SIGKILL) == -signal.SIGKILL
+    time.sleep(1.5)  # WORKER_TIMEOUT
+    run_due_jobs()
+
+    [run] = job.runs.all()
+    assert (run.status, run.failure_reason) == (
+        JobRun.Status.FAILED,
+        JobRun.FailureReason.ABANDONED,
+    )
+
+
+@pytest.mark.parametrize("executor", ["thread", "process"])
 def test_runs_still_executing_after_the_grace_are_interrupted(
     cron_tools, start_worker, signals_sent, executor
 ):
@@ -248,8 +290,8 @@ def worker_loop():
     worker = Worker.objects.create(
         hostname="host", pid=4242, executor="thread", started_at=now, last_seen_at=now
     )
-    with Executors() as executors:
-        yield WorkerLoop(worker, executors)
+    with ExecutionPool() as pool:
+        yield WorkerLoop(worker, pool)
 
 
 def test_poll_claims_manual_runs_then_due_jobs_up_to_the_free_capacity(

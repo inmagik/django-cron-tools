@@ -52,14 +52,16 @@ def execute_run(run):
 def _run_wrappers(run):
     """Enter the run wrappers of the installed apps around the run's execution.
 
-    This is the internal hook that wraps run execution (SPEC §10.3): an app
-    config takes part by defining ``wrap_cron_run(run)``, which returns a
-    context manager. ``django_cron_tools.contrib.sentry`` uses it to execute
-    each run in its own Sentry scope.
+    This is the internal hook that wraps run execution (SPEC §10.3), for the
+    library's own contrib apps; it is not a public API. An installed app's
+    config takes part by defining ``_wrap_cron_run(run)``, which returns a
+    context manager, so that installing the app is all it takes to switch it
+    on. ``django_cron_tools.contrib.sentry`` uses it to execute each run in its
+    own Sentry scope.
     """
     with ExitStack() as stack:
         for config in apps.get_app_configs():
-            wrap = getattr(config, "wrap_cron_run", None)
+            wrap = getattr(config, "_wrap_cron_run", None)
             if wrap is not None:
                 stack.enter_context(wrap(run))
         yield
@@ -140,6 +142,19 @@ def record_failure(run, reason, exception, formatted_traceback="", *, error=None
     signals.job_failed.send_robust(JobRun, job=run.job, run=run, exception=exception)
 
 
+def record_failure_outside_run(
+    run, reason, exception, formatted_traceback="", *, error=None
+):
+    """Record a failure of ``run`` found outside its execution, as record_failure().
+
+    That is a failure that the run could not record itself, such as a timeout,
+    a crashed child, or an abandoned or interrupted run. It is recorded inside
+    the run wrappers, as if the run had failed itself (SPEC §10.3).
+    """
+    with _run_wrappers(run):
+        record_failure(run, reason, exception, formatted_traceback, error=error)
+
+
 def _finish(run):
     """Store the run's outcome and apply the retry rules, atomically (SPEC §7.1).
 
@@ -150,10 +165,13 @@ def _finish(run):
     stored outcome into ``run`` and logs a warning.
     """
     run.finished_at = timezone.now()
-    found = _describe_outcome(run)
+    outcome = _describe_outcome(run)
     with transaction.atomic():
-        stored = JobRun.objects.filter(pk=run.pk, status=JobRun.Status.RUNNING).update(
-            **{field: getattr(run, field) for field in _OUTCOME_FIELDS}
+        stored = (
+            JobRun.objects.filter(pk=run.pk, status=JobRun.Status.RUNNING).update(
+                **{field: getattr(run, field) for field in _OUTCOME_FIELDS}
+            )
+            == 1
         )
         # Manual runs, and runs that have no job, are outside the schedule:
         # they leave the job's retries alone (SPEC §6.6, §6.8).
@@ -166,10 +184,10 @@ def _finish(run):
             run.pk,
             run.job_type,
             _describe_outcome(run),
-            found,
+            outcome,
             extra=log_extra(run),
         )
-    return bool(stored)
+    return stored
 
 
 def _describe_outcome(run):
