@@ -109,19 +109,22 @@ def _invoke(run, handler):
         signals.job_succeeded.send_robust(JobRun, job=run.job, run=run, result=value)
 
 
-def record_failure(run, reason, exception, formatted_traceback=""):
+def record_failure(run, reason, exception, formatted_traceback="", *, error=None):
     """Record that ``run`` failed for ``reason``, log it, then send ``job_failed``.
 
     Recording applies the retry rules (SPEC §6.6). Every failure goes through
     here, including those detected outside the run, such as timeouts and
     abandoned runs, so ``run`` can be loaded afresh by the detecting process.
     ``exception`` is the handler's own, or a library exception (SPEC §9.5) for a
-    failure that the library detected. Nothing is recorded, logged as an error
-    or sent if the run has already ended (see _finish()).
+    failure that the library detected. The run's ``error`` is ``error`` if
+    given, otherwise the exception's type and message. Nothing is recorded,
+    logged as an error or sent if the run has already ended (see _finish()).
     """
     run.status = JobRun.Status.FAILED
     run.failure_reason = reason
-    run.error = f"{type(exception).__name__}: {exception}"
+    if error is None:
+        error = f"{type(exception).__name__}: {exception}"
+    run.error = error
     run.traceback = formatted_traceback
     if not _finish(run):
         return

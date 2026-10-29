@@ -269,6 +269,31 @@ def test_abandoned_run_event_is_tagged_with_the_run(sentry_events):
     }
 
 
+@pytest.mark.usefixtures("sentry_app")
+def test_event_of_a_failure_the_parent_records_is_tagged_with_the_run(
+    sentry_events, child_processes
+):
+    # A process run whose child exits before recording the outcome (SPEC §7.2).
+    child_processes(
+        {
+            "HANDLERS": {"exit_abruptly": "tests.process_handlers.exit_abruptly"},
+            "EXECUTOR": "process",
+        }
+    )
+    job = create_job("exit_abruptly", code=3)
+
+    [run] = run_due_jobs(now=at(10, 5))
+
+    [event] = sentry_events
+    assert event["exception"]["values"][-1]["type"] == "ChildProcessFailed"
+    assert cron_tags(event) == {
+        "cron.job_type": "exit_abruptly",
+        "cron.job_id": str(job.pk),
+        "cron.run_id": str(run.pk),
+        "cron.trigger": "schedule",
+    }
+
+
 IMPORT_THE_CORE = """
 import importlib, pkgutil, sys
 import django
