@@ -1,6 +1,6 @@
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, connections
@@ -205,3 +205,12 @@ def tick_meanwhile():
     from django_cron_tools.scheduler import run_due_jobs
 
     run_due_jobs()
+
+
+# The time_machine traveller of the test, which ``take_minutes`` moves.
+traveller = None
+
+
+def take_minutes(minutes):
+    """Take ``minutes`` minutes by the test's clock, as a long run would."""
+    traveller.shift(timedelta(minutes=minutes))

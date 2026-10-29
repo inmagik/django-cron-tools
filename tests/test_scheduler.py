@@ -7,6 +7,7 @@ from django.test import override_settings
 
 from django_cron_tools.models import Job, JobRun
 from django_cron_tools.scheduler import run_due_jobs
+from tests import handlers as test_handlers
 
 HANDLERS = {
     "echo": "tests.handlers.echo",
@@ -17,6 +18,7 @@ HANDLERS = {
     "not_a_number": "tests.handlers.not_a_number",
     "fail": "tests.handlers.fail",
     "unrepresentable": "tests.handlers.unrepresentable",
+    "take_minutes": "tests.handlers.take_minutes",
 }
 
 # Sequential runs execute in the test's thread, so they see its transaction.
@@ -123,6 +125,31 @@ def test_due_jobs_run_in_next_run_at_order():
     runs = run_due_jobs(now=at(11, 5))
 
     assert [run.job for run in runs] == [half_past, hourly]
+
+
+@pytest.fixture
+def traveller():
+    """Freeze the clock for ``take_minutes`` to move, at a time unrelated to ``now``."""
+    with time_machine.travel(at(8, day=20), tick=False) as traveller:
+        test_handlers.traveller = traveller
+        yield traveller
+    test_handlers.traveller = None
+
+
+def test_job_claimed_after_a_long_run_moves_on_from_the_time_of_its_claim(traveller):
+    slow = create_job(
+        at(9, 59, 30), job_type="take_minutes", run_at=at(10), kwargs={"minutes": 6}
+    )
+    every_minute = create_job(
+        at(9, 59, 30), job_type="echo", cron_expression="* * * * *"
+    )
+
+    runs = run_due_jobs(now=at(10, 0, 30))
+
+    # The slow run took 6 minutes, so the job was claimed at 10:06:30.
+    assert [run.job for run in runs] == [slow, every_minute]
+    every_minute.refresh_from_db()
+    assert every_minute.next_run_at == at(10, 7)
 
 
 def test_disabled_job_does_not_run():

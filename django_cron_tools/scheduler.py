@@ -22,40 +22,59 @@ def run_due_jobs(now=None):
     Runs execute with their configured executors, and the pass returns once
     all of them have finished.
     """
-    if now is None:
-        now = timezone.now()
     runs = []
     # The heartbeat keeps the pass's worker alive while its runs execute, so
     # that an overlapping pass does not take them for abandoned (SPEC §7.4).
     with running_worker() as worker:
+        this_pass = Pass(worker, now)
         mark_abandoned_runs()
         with Executors() as executors:
             while True:
                 executors.wait_for_capacity()
-                run = _claim_next(worker, now)
+                run = this_pass.claim_next()
                 if run is None:
                     break
                 if run.status == JobRun.Status.RUNNING:
                     executors.submit(run)
                 runs.append(run)
-        run_retention(now)
+        run_retention(this_pass.now)
     return runs
 
 
-def _claim_next(worker, now):
-    """Claim a pending manual run, else a due job; None once neither remains.
+class Pass:
+    """One pass of a scheduler over the work to claim (SPEC §7.1, §8.2).
 
-    Manual runs are claimed before due jobs (SPEC §6.8).
+    The pass claims the jobs due at ``now``, which is the time it started
+    unless it is injected, for tests (SPEC §9.3).
     """
-    while True:
-        if (pending := _next_pending_run()) is not None:
-            run = _claim_pending(pending, worker)
-        elif (job := _next_due_job(now)) is not None:
-            run = _claim(job, worker, now)
-        else:
-            return None
-        if run is not None:
-            return run
+
+    def __init__(self, worker, now=None):
+        self.worker = worker
+        self.started_at = timezone.now()
+        self.now = self.started_at if now is None else now
+
+    def claim_next(self):
+        """Claim a pending manual run, else a due job; None once neither remains.
+
+        Manual runs are claimed before due jobs (SPEC §6.8).
+        """
+        while True:
+            if (pending := _next_pending_run()) is not None:
+                run = _claim_pending(pending, self.worker)
+            elif (job := _next_due_job(self.now)) is not None:
+                run = _claim(job, self.worker, self._time_of_claim())
+            else:
+                return None
+            if run is not None:
+                return run
+
+    def _time_of_claim(self):
+        """The time it is now by the pass's clock, which starts at ``now``.
+
+        A claim moves the job on to its first occurrence after that time
+        (SPEC §6.3), which the runs executed earlier in the pass delay.
+        """
+        return self.now + (timezone.now() - self.started_at)
 
 
 def _next_pending_run():
@@ -92,7 +111,7 @@ def _next_due_job(now):
 
 
 def _claim(job, worker, now):
-    """Take the job's due occurrence (SPEC §6.3), or return None if it is gone."""
+    """Take the job's due occurrence at ``now`` (SPEC §6.3), or None if it is gone."""
     scheduled_for = job.next_run_at
     if job.cron_expression is not None:
         new_next_run_at = cron.next_occurrence(job.cron_expression, now)

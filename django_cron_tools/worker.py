@@ -5,7 +5,6 @@ import signal
 import time
 from datetime import timedelta
 
-from django.utils import timezone
 from django.utils.translation import gettext
 
 from . import registry
@@ -16,7 +15,7 @@ from .executors import Executors, executor_for
 from .liveness import mark_abandoned_runs, running_worker
 from .models import JobRun
 from .retention import run_retention
-from .scheduler import _claim_next
+from .scheduler import Pass
 
 # The signals that ask a worker to shut down (SPEC §7.5).
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
@@ -105,15 +104,15 @@ class WorkerLoop:
         submitted to its executor. Last, retention runs if it has not run for
         RETENTION_INTERVAL.
         """
-        if now is None:
-            now = timezone.now()
+        this_pass = Pass(self.worker, now)
         mark_abandoned_runs()
         while not self._stopping and self.executors.free_capacity > 0:
-            run = _claim_next(self.worker, now)
+            run = this_pass.claim_next()
             if run is None:
                 break
             if run.status == JobRun.Status.RUNNING:
                 self._submit(run)
+        now = this_pass.now
         if (
             self._retention_ran_at is None
             or now - self._retention_ran_at >= RETENTION_INTERVAL
