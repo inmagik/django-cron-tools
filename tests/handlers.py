@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 
+from django.core.exceptions import ValidationError
+
 
 class Opaque:
     def __repr__(self):
@@ -41,3 +43,49 @@ class Unrepresentable:
 
 def unrepresentable():
     return Unrepresentable()
+
+
+def describe_context(context, **kwargs):
+    """Return what the handler sees of its run."""
+    return {
+        "job": context.job.pk,
+        "run": context.run.pk,
+        "job_type": context.job_type,
+        "kwargs": context.kwargs,
+        "scheduled_for": context.scheduled_for,
+        "attempt": context.attempt,
+        "trigger": context.trigger,
+        "passed": kwargs,
+    }
+
+
+class DescribeContext:
+    def __init__(self, context):
+        self.context = context
+
+    def __call__(self, **kwargs):
+        return describe_context(self.context, **kwargs)
+
+
+def reassign_attempt(context):
+    context.attempt = 2
+
+
+def append_tag(context, tags):
+    context.kwargs["tags"].append("changed")
+
+
+def log_hello(context):
+    context.logger.info("hello", extra={"greeting": "hello"})
+
+
+def countdown(days):
+    return days
+
+
+def _reject_negative_days(kwargs):
+    if kwargs["days"] < 0:
+        raise ValidationError("days must not be negative")
+
+
+countdown.validate_kwargs = _reject_negative_days

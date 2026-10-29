@@ -3,6 +3,8 @@ import sys
 
 from django.conf import settings
 
+EXECUTORS = ("sequential", "thread", "process")
+
 DEFAULTS = {
     "HANDLERS": {},
     "EXECUTOR": "thread",
