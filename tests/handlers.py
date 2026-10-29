@@ -96,6 +96,21 @@ def _reject_negative_days(kwargs):
 countdown.validate_kwargs = _reject_negative_days
 
 
+class Window:
+    """A class handler whose validate_kwargs reports an error by field."""
+
+    def __init__(self, context):
+        pass
+
+    def __call__(self, start, end=0):
+        return end - start
+
+    @staticmethod
+    def validate_kwargs(kwargs):
+        if kwargs.get("end", 0) <= kwargs["start"]:
+            raise ValidationError({"end": "end must be after start"})
+
+
 def in_main_thread(delay=0):
     """Return whether the run executes in the main thread, after ``delay`` seconds."""
     time.sleep(delay)
