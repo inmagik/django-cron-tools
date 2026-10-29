@@ -4,7 +4,9 @@ import json
 import logging
 import os
 import traceback
+from contextlib import ExitStack, contextmanager
 
+from django.apps import apps
 from django.core.serializers.json import DjangoJSONEncoder
 from django.utils import timezone
 
@@ -19,6 +21,28 @@ logger = logging.getLogger(__name__)
 
 
 def execute_run(run):
+    with _run_wrappers(run):
+        _execute(run)
+
+
+@contextmanager
+def _run_wrappers(run):
+    """Enter the run wrappers of the installed apps around the run's execution.
+
+    This is the internal hook that wraps run execution (SPEC §10.3): an app
+    config takes part by defining ``wrap_cron_run(run)``, which returns a
+    context manager. ``django_cron_tools.contrib.sentry`` uses it to execute
+    each run in its own Sentry scope.
+    """
+    with ExitStack() as stack:
+        for config in apps.get_app_configs():
+            wrap = getattr(config, "wrap_cron_run", None)
+            if wrap is not None:
+                stack.enter_context(wrap(run))
+        yield
+
+
+def _execute(run):
     run.started_at = timezone.now()
     run.pid = os.getpid()
     run.save(update_fields=["started_at", "pid"])

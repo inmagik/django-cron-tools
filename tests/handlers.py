@@ -79,6 +79,10 @@ def log_hello(context):
     context.logger.info("hello", extra={"greeting": "hello"})
 
 
+def log_error(context):
+    context.logger.error("something went wrong")
+
+
 def countdown(days):
     return days
 
