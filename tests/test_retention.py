@@ -1,10 +1,11 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import time_machine
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone as django_timezone
 
 from django_cron_tools.models import Job, JobRun, Worker
 from django_cron_tools.retention import run_retention
@@ -191,6 +192,15 @@ def test_worker_last_seen_more_than_24_hours_ago_is_deleted():
 
     assert not exists(dead)
     assert exists(seen_24_hours_ago)
+
+
+def test_worker_alive_by_the_clock_is_kept_whatever_now():
+    # A now days ahead of the clock, as a test may inject.
+    alive = create_worker(last_seen_at=django_timezone.now())
+
+    run_retention(now=django_timezone.now() + timedelta(days=2))
+
+    assert exists(alive)
 
 
 @override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "RUN_RETENTION_DAYS": 7})

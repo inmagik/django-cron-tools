@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import time_machine
 from django.test import override_settings
+from django.utils import timezone as django_timezone
 
 from django_cron_tools.models import Job, JobRun
 from django_cron_tools.scheduler import run_due_jobs
@@ -96,6 +97,17 @@ def test_worker_of_the_pass_is_stopped_when_the_pass_ends():
 
     [run] = run_due_jobs(now=at(11, 0, 10))
 
+    run.worker.refresh_from_db()
+    assert run.worker.stopped_at is not None
+
+
+def test_pass_with_a_now_days_ahead_of_the_clock_keeps_its_own_worker():
+    # Retention runs at the pass's now, two days after the worker was last seen.
+    job = Job.objects.create(job_type="echo", run_at=django_timezone.now())
+
+    [run] = run_due_jobs(now=job.run_at + timedelta(days=2))
+
+    assert run.status == JobRun.Status.SUCCEEDED
     run.worker.refresh_from_db()
     assert run.worker.stopped_at is not None
 

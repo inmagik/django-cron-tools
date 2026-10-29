@@ -209,13 +209,7 @@ from django_cron_tools.scheduler import run_due_jobs
 from .reminders import remind
 
 
-@override_settings(
-    CRON_TOOLS={
-        **settings.CRON_TOOLS,
-        "EXECUTOR": "sequential",
-        "RUN_RETENTION_DAYS": None,
-    }
-)
+@override_settings(CRON_TOOLS={**settings.CRON_TOOLS, "EXECUTOR": "sequential"})
 class ReminderTests(TestCase):
     def test_reminder_is_delivered_when_due(self):
         alice = get_user_model().objects.create_user("alice")
@@ -238,6 +232,5 @@ $ python manage.py test myapp
 ```
 
 - Use the `sequential` executor in tests. With the default `thread` executor, runs execute in other threads, on other database connections, which cannot see the data of a `TestCase`'s transaction.
-- Turn retention off with `"RUN_RETENTION_DAYS": None` when `now` is more than a day ahead. Each pass ends with retention, at the same `now`, and would delete the pass's own worker as one not seen for a day: the pass then fails.
 - `run_due_jobs()` runs every job due at `now`, including those of your data migrations: look runs up by job rather than expecting a given number.
 - Missed occurrences are [coalesced](scheduling.md#missed-occurrences): a `now` far in the future gives one run per job, not one per occurrence.
