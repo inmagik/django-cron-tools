@@ -1,7 +1,7 @@
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import time_machine
@@ -114,7 +114,7 @@ def run_due_jobs_until_gate_holds(gate, waiting):
     eventually(lambda: gate.waiting == waiting)
     # Give a pass that ignores its capacity the time to claim more.
     time.sleep(0.1)
-    claimed = JobRun.objects.count()
+    claimed = JobRun.objects.exclude(status=JobRun.Status.PENDING).count()
     gate.open()
     return claimed, pass_.result(timeout=10)
 
@@ -192,6 +192,22 @@ def test_thread_runs_proceed_concurrently_up_to_capacity(
 def test_sequential_run_counts_against_the_capacity_of_thread_runs(gate):
     due_jobs("wait_at_gate", count=2)
     due_jobs("sequential_wait_at_gate")
+
+    claimed, runs = run_due_jobs_until_gate_holds(gate, waiting=2)
+
+    assert claimed == 2
+    assert gate.most_waiting == 2
+    assert [run.status for run in runs] == [JobRun.Status.SUCCEEDED] * 3
+
+
+@threaded
+@cron_tools(EXECUTOR="thread", MAX_WORKERS=2)
+def test_manual_runs_are_claimed_only_up_to_free_capacity(gate):
+    job = Job.objects.create(
+        job_type="wait_at_gate", run_at=NOW + timedelta(days=1), allow_overlap=True
+    )
+    for _ in range(3):
+        job.run_now()
 
     claimed, runs = run_due_jobs_until_gate_holds(gate, waiting=2)
 
