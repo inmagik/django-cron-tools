@@ -322,12 +322,20 @@ class WorkerQuerySet(models.QuerySet):
         """The workers alive at ``now``: not stopped, and seen within WORKER_TIMEOUT."""
         return self.filter(stopped_at=None, last_seen_at__gte=_seen_alive_since(now))
 
+    def schedulers(self):
+        """The workers of ``cron_worker`` and ``cron_tick``, which claim work."""
+        return self.filter(is_scheduler=True)
+
 
 class Worker(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     hostname = models.CharField(_("hostname"), max_length=255)
     pid = models.PositiveIntegerField(_("PID"))
     executor = models.CharField(_("executor"), max_length=20)
+    # False for the worker of cron_run, which executes only its own run: its
+    # heartbeat keeps that run from being taken for abandoned (SPEC §7.4), but
+    # it claims nothing, so it does not count as a live scheduler (SPEC §8.4).
+    is_scheduler = models.BooleanField(_("scheduler"), default=True)
     started_at = models.DateTimeField(_("started at"))
     last_seen_at = models.DateTimeField(_("last seen at"), db_index=True)
     stopped_at = models.DateTimeField(_("stopped at"), null=True, blank=True)

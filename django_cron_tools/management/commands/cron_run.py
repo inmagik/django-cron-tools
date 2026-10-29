@@ -61,8 +61,9 @@ class Command(BaseCommand):
             kwargs = "{}" if options["kwargs"] is None else options["kwargs"]
             kwargs = self._valid_kwargs(job_type, kwargs)
         # This process is the worker of its run. Its heartbeat keeps the run
-        # from being taken for abandoned while it executes (SPEC §7.4).
-        with running_worker(executor="sequential") as worker:
+        # from being taken for abandoned while it executes (SPEC §7.4). It is
+        # no scheduler, so it does not make the scheduler look alive (§8.4).
+        with running_worker(executor="sequential", is_scheduler=False) as worker:
             if job_id is not None:
                 run = self._start_job_run(job_id, worker)
             else:

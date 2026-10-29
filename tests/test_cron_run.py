@@ -19,6 +19,7 @@ HANDLERS = {
     "countdown": "tests.handlers.countdown",
     "missing_module": "tests.no_such_module.handler",
     "tick_meanwhile": "tests.handlers.tick_meanwhile",
+    "check_health": "tests.handlers.check_health",
 }
 
 pytestmark = [
@@ -521,6 +522,17 @@ def test_run_belongs_to_a_worker_so_a_tick_does_not_take_it_for_abandoned(form):
     assert run.status == JobRun.Status.SUCCEEDED
     assert run.worker.pid == os.getpid()
     assert run.worker.stopped_at is not None
+
+
+@pytest.mark.parametrize("form", ["ad hoc", "job"])
+def test_run_does_not_make_the_scheduler_look_alive(form):
+    job = create_job(job_type="check_health", cron_expression="0 12 * * *")
+    args = ["check_health"] if form == "ad hoc" else ["--job", str(job.pk)]
+
+    code, _ = cron_run(*args)
+
+    # The exit code of cron_health, while cron_run executed the run.
+    assert (code, JobRun.objects.get().result) == (0, 1)
 
 
 def test_runs_are_logged_as_any_run(caplog):

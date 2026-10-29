@@ -10,7 +10,7 @@ The library registers three model admins, under *Cron tools*.
 
 **Jobs** lists each job with its job type, schedule, next run (in the time zone of cron expressions), and the status and time of its last run. Filter jobs by job type, by state (enabled, disabled or concluded) and by tag, or search them by name, job type and tag. Its actions:
 
-- *Run now* asks for a [manual run](scheduling.md#manual-runs) of each selected job. It needs the `django_cron_tools.run_job` permission, *Can run job manually*, and warns when no worker is alive to execute the runs.
+- *Run now* asks for a [manual run](scheduling.md#manual-runs) of each selected job. It needs the `django_cron_tools.run_job` permission, *Can run job manually*, and warns when no scheduler is alive to execute the runs.
 - *Enable* enables and saves each job, so it is validated, and rescheduled if it was disabled.
 - *Disable* disables the jobs.
 
@@ -18,13 +18,13 @@ A job's page has a select of the registered job types, sorted by label, and its 
 
 **Job runs** is read-only. It lists the runs with their job, status, trigger, attempt, occurrence, start, duration and failure reason, filtered by status, trigger, job type and failure reason, and by creation date. A run's page shows its result, error and traceback.
 
-**Workers** is read-only. It lists the scheduler processes with their host, PID, executor, start, last heartbeat and stop, and whether they are alive: not stopped, and seen within `WORKER_TIMEOUT`.
+**Workers** is read-only. It lists the scheduler processes, `cron_worker` and `cron_tick`, and the `cron_run` processes, with their host, PID, executor, whether they are schedulers, start, last heartbeat and stop, and whether they are alive: not stopped, and seen within `WORKER_TIMEOUT`.
 
 The classes are `JobAdmin`, `JobRunAdmin` and `WorkerAdmin`, in `django_cron_tools.admin`. Subclass them to change them, for instance to show a model of yours on the job's page ([Recipes](recipes.md#relating-your-models-to-jobs)).
 
 ## Checking the scheduler: `cron_health`
 
-`python manage.py cron_health` exits with 0 if some worker sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no worker was seen, it prints why:
+`python manage.py cron_health` exits with 0 if some scheduler process, `cron_worker` or `cron_tick`, sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no worker was seen, it prints why:
 
 ```console
 $ python manage.py cron_health
@@ -35,7 +35,7 @@ $ echo $?
 
 - `--max-age SECONDS` sets another limit. With `cron_tick`, use one longer than the interval between ticks plus your longest run ([System cron](deployment.md#system-cron)).
 - A worker that has stopped still counts if it was seen recently enough, which is what makes the check work with `cron_tick`.
-- `cron_run` registers a worker while it runs, so it counts as well.
+- `cron_run` registers a worker while it runs, so that its run is not taken for abandoned, but that worker does not count: it schedules nothing.
 - It checks the scheduler as a whole: whether *any* worker is alive, not a given one.
 
 ## Running a handler by hand: `cron_run`

@@ -1,3 +1,4 @@
+import io
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -220,3 +221,14 @@ def request_another_run(context, limit):
     """Ask for another run of the run's job, until the job has had ``limit`` runs."""
     if context.job.runs.count() < limit:
         context.job.run_now()
+
+
+def check_health():
+    """Return the exit code of ``cron_health``, run while this run executes."""
+    from django.core.management import call_command
+
+    try:
+        call_command("cron_health", stdout=io.StringIO())
+    except SystemExit as exc:
+        return exc.code
+    return 0

@@ -359,7 +359,7 @@ class JobAdmin(admin.ModelAdmin):
         for job in queryset:
             job.run_now()
             count += 1
-        if Worker.objects.alive().exists():
+        if Worker.objects.schedulers().alive().exists():
             message = ngettext(
                 "Requested %(count)d run.", "Requested %(count)d runs.", count
             )
@@ -478,6 +478,7 @@ class WorkerAdmin(admin.ModelAdmin):
         "hostname",
         "pid",
         "executor",
+        "is_scheduler",
         "started_at",
         "last_seen_at",
         "stopped_at",

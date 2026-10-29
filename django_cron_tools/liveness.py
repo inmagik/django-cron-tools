@@ -19,18 +19,21 @@ logger = logging.getLogger(__name__)
 
 
 @contextmanager
-def running_worker(executor=None):
+def running_worker(executor=None, *, is_scheduler=True):
     """Register this process as a Worker for the duration of the block.
 
     The worker is created when the block is entered, kept alive by a heartbeat
     thread while the block executes, and stopped when it is left. ``executor``
     is the worker's default executor, ``CRON_TOOLS["EXECUTOR"]`` if None.
+    ``is_scheduler`` is False for a process that claims no work, but executes
+    a run of its own (``cron_run``).
     """
     started_at = timezone.now()
     worker = Worker.objects.create(
         hostname=socket.gethostname(),
         pid=os.getpid(),
         executor=cron_settings.EXECUTOR if executor is None else executor,
+        is_scheduler=is_scheduler,
         started_at=started_at,
         last_seen_at=started_at,
     )
