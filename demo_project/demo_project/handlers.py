@@ -3,7 +3,7 @@ import uuid
 
 
 def hello_world(**kwargs):
-    print("Hello, world!")
+    return "Hello, world!"
 
 
 def count_100_seconds(**kwargs):
