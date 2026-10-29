@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.test import override_settings
 
 from django_cron_tools.models import Job
+from django_cron_tools.scheduler import run_due_jobs
 
 HANDLERS = {
     "echo": "tests.handlers.echo",
@@ -174,12 +175,12 @@ def create_at(when, **fields):
         return Job.objects.create(job_type="echo", **fields)
 
 
-def save_at(when, job, **changes):
+def save_at(when, job, update_fields=None, **changes):
     """Apply ``changes`` to ``job`` and save it at ``when``; return the stored job."""
     for name, value in changes.items():
         setattr(job, name, value)
     with time_machine.travel(when, tick=False):
-        job.save()
+        job.save(update_fields=update_fields)
     return Job.objects.get(pk=job.pk)
 
 
@@ -320,6 +321,88 @@ def test_job_loaded_with_deferred_fields_is_compared_with_the_stored_values(
     job = Job.objects.only("job_type").get(pk=job.pk)
 
     assert save_at(at(13, 30), job, **changes).next_run_at == next_run_at
+
+
+def test_job_saved_after_a_claim_does_not_bring_back_the_claimed_occurrence():
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
+    job = Job.objects.get(pk=job.pk)
+    [run] = run_due_jobs(now=at(11, 0, 10))
+    assert run.scheduled_for == at(11)
+
+    job = save_at(at(11, 5), job, name="Renamed")
+
+    assert job.next_run_at == at(12)
+    assert run_due_jobs(now=at(11, 10)) == []
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"name": "Renamed"},
+        {"kwargs": {"greeting": "hello"}},
+        {"enabled": False},
+        {"max_retries": 3},
+    ],
+    ids=lambda changes: ", ".join(changes),
+)
+def test_save_without_rescheduling_keeps_the_scheduler_writes(changes):
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
+    job = Job.objects.get(pk=job.pk)
+    Job.objects.filter(pk=job.pk).update(next_run_at=at(10, 30), retry_count=2)
+
+    job = save_at(at(10, 20), job, **changes)
+
+    assert (job.next_run_at, job.retry_count) == (at(10, 30), 2)
+
+
+@pytest.mark.parametrize("update_fields", [None, ["next_run_at", "retry_count"]])
+def test_managed_fields_set_by_the_caller_are_not_saved(update_fields):
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
+
+    job = save_at(at(10, 20), job, update_fields, next_run_at=at(15), retry_count=5)
+
+    assert (job.next_run_at, job.retry_count) == (at(11), 0)
+
+
+def test_save_with_update_fields_writes_only_those_fields():
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
+    job = Job.objects.get(pk=job.pk)
+    Job.objects.filter(pk=job.pk).update(next_run_at=at(10, 30), retry_count=2)
+
+    job = save_at(at(10, 20), job, ["name"], name="Renamed", tag="reports")
+
+    assert (job.name, job.tag) == ("Renamed", "")
+    assert (job.next_run_at, job.retry_count) == (at(10, 30), 2)
+
+
+def test_save_with_update_fields_writes_what_it_recalculates():
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *", enabled=False)
+    job = as_left_by_scheduler(job, next_run_at=at(10, 30), retry_count=2)
+
+    job = save_at(at(13, 30), job, ["enabled"], enabled=True)
+
+    assert (job.enabled, job.next_run_at, job.retry_count) == (True, at(14), 0)
+
+
+def test_schedule_edit_left_out_of_update_fields_is_not_saved_until_later():
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
+
+    stored = save_at(at(12, 10), job, ["name"], cron_expression="45 * * * *")
+    assert (stored.cron_expression, stored.next_run_at) == ("0 * * * *", at(11))
+
+    stored = save_at(at(12, 20), job)
+    assert (stored.cron_expression, stored.next_run_at) == ("45 * * * *", at(12, 45))
+
+
+def test_job_copied_by_clearing_its_pk_is_scheduled_as_a_new_job():
+    job = create_at(at(10, 0, 30), cron_expression="0 * * * *")
+    job = as_left_by_scheduler(job, next_run_at=at(10, 30), retry_count=2)
+    job.pk = None
+
+    copy = save_at(at(12, 10), job)
+
+    assert Job.objects.count() == 2
+    assert (copy.next_run_at, copy.retry_count) == (at(13), 0)
 
 
 def test_schedule_saves_a_recurring_job():
