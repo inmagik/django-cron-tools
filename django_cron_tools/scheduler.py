@@ -103,19 +103,23 @@ def _next_due_job(now):
 
 def _claim(job, worker, now):
     """Take the job's due occurrence (SPEC §6.3), or return None if it is gone."""
+    scheduled_for = job.next_run_at
     if job.cron_expression is not None:
         new_next_run_at = cron.next_occurrence(job.cron_expression, now)
     else:
         new_next_run_at = None
     with transaction.atomic():
         claimed = Job.objects.filter(
-            pk=job.pk, enabled=True, next_run_at=job.next_run_at
+            pk=job.pk, enabled=True, next_run_at=scheduled_for
         ).update(next_run_at=new_next_run_at)
         if not claimed:
             return None
         # The update holds the job's row lock until the transaction ends, so
         # no other run of the job can start between the overlap check and the
-        # creation of this run.
+        # creation of this run. The job may have changed since it was found
+        # due, so it is read again under the lock, for the overlap check and
+        # the run's fields. A changed schedule would have failed the update.
+        job.refresh_from_db()
         run = JobRun.objects.create(
             job=job,
             job_type=job.job_type,
@@ -124,7 +128,7 @@ def _claim(job, worker, now):
                 JobRun.Trigger.RETRY if job.retry_count > 0 else JobRun.Trigger.SCHEDULE
             ),
             attempt=job.retry_count + 1,
-            scheduled_for=job.next_run_at,
+            scheduled_for=scheduled_for,
             next_run_at_after_claim=new_next_run_at,
             worker=worker,
             **_start_or_skip(job),
