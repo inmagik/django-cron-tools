@@ -25,7 +25,8 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    # Sequential runs execute in the test's thread, so they see its transaction.
+    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}):
         yield
 
 
@@ -104,7 +105,7 @@ def test_context_logger_tags_records_with_the_run(caplog):
 def test_run_of_an_unregistered_job_type_fails_as_not_registered():
     create_job("describe_context")
 
-    with override_settings(CRON_TOOLS={"HANDLERS": {}}):
+    with override_settings(CRON_TOOLS={"HANDLERS": {}, "EXECUTOR": "sequential"}):
         run = run_job()
 
     assert run.status == JobRun.Status.FAILED
@@ -155,7 +156,9 @@ def test_run_whose_kwargs_the_handler_rejects_fails_as_invalid_kwargs(kwargs, er
 def test_run_whose_handler_cannot_be_imported_fails_with_the_import_traceback(path):
     create_job("describe_context")
 
-    with override_settings(CRON_TOOLS={"HANDLERS": {"describe_context": path}}):
+    with override_settings(
+        CRON_TOOLS={"HANDLERS": {"describe_context": path}, "EXECUTOR": "sequential"}
+    ):
         run = run_job()
 
     assert run.status == JobRun.Status.FAILED

@@ -9,7 +9,7 @@ from django.utils.translation import gettext
 from . import cron
 from .conf import cron_settings
 from .context import log_extra
-from .execution import execute_run
+from .executors import Executors
 from .models import Job, JobRun, Worker
 from .retention import run_retention
 
@@ -21,6 +21,8 @@ def run_due_jobs(now=None):
 
     Returns the runs claimed, including those skipped by the overlap rule.
     This is the single pass that ``cron_tick`` performs (SPEC §8.2, §9.3).
+    Runs execute with their configured executors, and the pass returns once
+    all of them have finished.
     """
     if now is None:
         now = timezone.now()
@@ -34,23 +36,36 @@ def run_due_jobs(now=None):
     )
     runs = []
     try:
-        while True:
-            # Manual runs are claimed before due jobs (SPEC §6.8).
-            if (pending := _next_pending_run()) is not None:
-                run = _claim_pending(pending, worker)
-            elif (job := _next_due_job(now)) is not None:
-                run = _claim(job, worker, now)
-            else:
-                break
-            if run is not None:
+        with Executors() as executors:
+            while True:
+                executors.wait_for_capacity()
+                run = _claim_next(worker, now)
+                if run is None:
+                    break
                 if run.status == JobRun.Status.RUNNING:
-                    execute_run(run)
+                    executors.submit(run)
                 runs.append(run)
         run_retention(now)
     finally:
         worker.stopped_at = timezone.now()
         worker.save(update_fields=["stopped_at"])
     return runs
+
+
+def _claim_next(worker, now):
+    """Claim a pending manual run, else a due job; None once neither remains.
+
+    Manual runs are claimed before due jobs (SPEC §6.8).
+    """
+    while True:
+        if (pending := _next_pending_run()) is not None:
+            run = _claim_pending(pending, worker)
+        elif (job := _next_due_job(now)) is not None:
+            run = _claim(job, worker, now)
+        else:
+            return None
+        if run is not None:
+            return run
 
 
 def _next_pending_run():
@@ -101,16 +116,20 @@ def _claim(job, worker, now):
             return None
         # The update holds the job's row lock until the transaction ends, so
         # no other run of the job can start between the overlap check and the
-        # creation of this run. The job may have been saved since it was found
-        # due, so the overlap check and the snapshots read it again, under the
-        # lock. A changed schedule would have failed the update.
+        # creation of this run. The job may have changed since it was found
+        # due, so it is read again under the lock, for the overlap check and
+        # the run's fields. A changed schedule would have failed the update.
         job.refresh_from_db()
         run = JobRun.objects.create(
             job=job,
             job_type=job.job_type,
             kwargs=job.kwargs,
-            trigger=JobRun.Trigger.SCHEDULE,
+            trigger=(
+                JobRun.Trigger.RETRY if job.retry_count > 0 else JobRun.Trigger.SCHEDULE
+            ),
+            attempt=job.retry_count + 1,
             scheduled_for=scheduled_for,
+            next_run_at_after_claim=new_next_run_at,
             worker=worker,
             **_start_or_skip(job),
         )

@@ -28,7 +28,7 @@ from . import handlers as test_handlers
 
 HANDLERS = {
     "echo": "tests.handlers.echo",
-    "wait_for_release": "tests.handlers.wait_for_release",
+    "wait_at_gate": "tests.handlers.wait_at_gate",
 }
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -96,13 +96,20 @@ class InThread(threading.Thread):
 
 
 @pytest.fixture
-def in_thread():
+def gate(monkeypatch):
+    """The gate at which wait_at_gate runs wait until the test opens it."""
+    gate = test_handlers.Gate()
+    monkeypatch.setattr(test_handlers, "gate", gate)
+    return gate
+
+
+@pytest.fixture
+def in_thread(gate):
     """Start a call in a thread. The test waits for every thread when it ends.
 
-    wait_for_release() runs are released first, so that no thread outlives
-    the test, even one that fails.
+    The gate opens first, so that no thread outlives the test, even one that
+    fails.
     """
-    test_handlers.release.clear()
     threads = []
 
     def start(function, *args, **kwargs):
@@ -112,7 +119,7 @@ def in_thread():
         return thread
 
     yield start
-    test_handlers.release.set()
+    gate.open()
     for thread in threads:
         thread.join(TIMEOUT)
 
@@ -308,11 +315,9 @@ def test_passes_in_several_threads_start_a_pending_manual_run_once(in_thread, st
 
 
 def test_scheduled_and_manual_runs_of_a_job_claimed_together_do_not_both_start(
-    in_thread,
+    in_thread, gate
 ):
-    job = create_job(
-        at(9, 0, 30), job_type="wait_for_release", cron_expression="0 * * * *"
-    )
+    job = create_job(at(9, 0, 30), job_type="wait_at_gate", cron_expression="0 * * * *")
 
     # The claim of the due occurrence waits first. Then a manual run is
     # requested, and its claim waits too. Neither has seen the other's run.
@@ -325,7 +330,7 @@ def test_scheduled_and_manual_runs_of_a_job_claimed_together_do_not_both_start(
     wait_until(lambda: job.runs.exclude(status=JobRun.Status.PENDING).count() == 2)
 
     assert statuses(job) == [JobRun.Status.RUNNING, JobRun.Status.SKIPPED]
-    test_handlers.release.set()
+    gate.open()
     scheduled.result()
     manual.result()
     assert statuses(job) == [JobRun.Status.SKIPPED, JobRun.Status.SUCCEEDED]

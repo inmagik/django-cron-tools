@@ -4,8 +4,13 @@ import json
 import logging
 import os
 import traceback
+from contextlib import ExitStack, contextmanager
+from datetime import timedelta
 
+from django.apps import apps
 from django.core.serializers.json import DjangoJSONEncoder
+from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from . import registry, signals
@@ -13,12 +18,44 @@ from .conf import cron_settings
 from .context import RunContext, log_extra
 from .exceptions import HandlerNotRegistered, InvalidKwargs
 from .invocation import check_kwargs, invoke
-from .models import JobRun
+from .models import Job, JobRun
 
 logger = logging.getLogger(__name__)
 
+# The failure reasons that the retry rules retry (SPEC §5.5, §6.6).
+_RETRIED_REASONS = frozenset(
+    {
+        JobRun.FailureReason.EXCEPTION,
+        JobRun.FailureReason.TIMEOUT,
+        JobRun.FailureReason.INTERRUPTED,
+        JobRun.FailureReason.ABANDONED,
+    }
+)
+
 
 def execute_run(run):
+    with _run_wrappers(run):
+        _execute(run)
+
+
+@contextmanager
+def _run_wrappers(run):
+    """Enter the run wrappers of the installed apps around the run's execution.
+
+    This is the internal hook that wraps run execution (SPEC §10.3): an app
+    config takes part by defining ``wrap_cron_run(run)``, which returns a
+    context manager. ``django_cron_tools.contrib.sentry`` uses it to execute
+    each run in its own Sentry scope.
+    """
+    with ExitStack() as stack:
+        for config in apps.get_app_configs():
+            wrap = getattr(config, "wrap_cron_run", None)
+            if wrap is not None:
+                stack.enter_context(wrap(run))
+        yield
+
+
+def _execute(run):
     run.started_at = timezone.now()
     run.pid = os.getpid()
     run.save(update_fields=["started_at", "pid"])
@@ -64,6 +101,9 @@ def _invoke(run, handler):
 def record_failure(run, reason, exception, formatted_traceback=""):
     """Record that ``run`` failed for ``reason``, log it, then send ``job_failed``.
 
+    Recording applies the retry rules (SPEC §6.6). Every failure goes through
+    here, including those detected outside the run, such as timeouts and
+    abandoned runs, so ``run`` can be loaded afresh by the detecting process.
     ``exception`` is the handler's own, or a library exception (SPEC §9.5) for a
     failure that the library detected.
     """
@@ -85,17 +125,45 @@ def record_failure(run, reason, exception, formatted_traceback=""):
 
 
 def _finish(run):
+    """Store the run's outcome and apply the retry rules, atomically (SPEC §7.1)."""
     run.finished_at = timezone.now()
-    run.save(
-        update_fields=[
-            "status",
-            "result",
-            "failure_reason",
-            "error",
-            "traceback",
-            "finished_at",
-        ]
+    with transaction.atomic():
+        run.save(
+            update_fields=[
+                "status",
+                "result",
+                "failure_reason",
+                "error",
+                "traceback",
+                "finished_at",
+            ]
+        )
+        # Manual runs, and runs that have no job, are outside the schedule:
+        # they leave the job's retries alone (SPEC §6.6, §6.8).
+        if run.job_id is not None and run.trigger != JobRun.Trigger.MANUAL:
+            _retry_or_end_occurrence(run)
+
+
+def _retry_or_end_occurrence(run):
+    """Schedule a retry of the run's occurrence, or else end its retries (SPEC §6.6).
+
+    The retry is scheduled only while the job's ``next_run_at`` still holds the
+    value the claim wrote: a schedule edited during the run cancels it. When no
+    retry is scheduled, the next claim starts a new occurrence at attempt 1.
+    """
+    jobs = Job.objects.filter(pk=run.job_id)
+    if run.failure_reason not in _RETRIED_REASONS:
+        jobs.update(retry_count=0)
+        return
+    retried = jobs.filter(
+        next_run_at=run.next_run_at_after_claim,
+        retry_count__lt=F("max_retries"),
+    ).update(
+        retry_count=F("retry_count") + 1,
+        next_run_at=run.finished_at + timedelta(seconds=run.job.retry_delay),
     )
+    if not retried:
+        jobs.update(retry_count=0)
 
 
 def _stored_result(value):
