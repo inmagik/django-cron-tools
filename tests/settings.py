@@ -1,4 +1,6 @@
+import json
 import os
+import tempfile
 
 SECRET_KEY = "django-cron-tools-tests"
 
@@ -51,9 +53,23 @@ else:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
-            "NAME": ":memory:",
+            # Child processes started by the tests get the path of the test
+            # database through the environment (tests/conftest.py).
+            "NAME": os.environ.get("SQLITE_NAME", ":memory:"),
+            # A file rather than memory, so that child processes can open it.
+            "TEST": {
+                "NAME": os.path.join(
+                    tempfile.gettempdir(),
+                    f"django-cron-tools-tests-{os.getpid()}.sqlite3",
+                )
+            },
         }
     }
 
 USE_TZ = True
 TIME_ZONE = "UTC"
+
+# Child processes cannot see override_settings: the tests hand them CRON_TOOLS
+# through the environment (tests/conftest.py).
+if "TEST_CRON_TOOLS" in os.environ:
+    CRON_TOOLS = json.loads(os.environ["TEST_CRON_TOOLS"])

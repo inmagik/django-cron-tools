@@ -404,6 +404,57 @@ def test_job_run_sends_the_signals_of_any_run(received):
     ]
 
 
+# Internal runs: cron_run --run <id>, the process executor's child (SPEC §7.2)
+
+
+def test_run_executes_the_running_run_in_this_process(received):
+    job = create_job(job_type="echo", cron_expression="0 12 * * *", kwargs={"days": 30})
+    run = run_in_progress(job)
+
+    code, output = cron_run("--run", str(run.pk))
+
+    run.refresh_from_db()
+    assert code == 0
+    assert output == f'Run {run.pk} succeeded.\n{{\n  "days": 30\n}}\n'
+    assert run.status == JobRun.Status.SUCCEEDED
+    assert run.result == {"days": 30}
+    assert run.pid == os.getpid()
+    assert [(sent["signal"], sent["job"], sent["run"]) for sent in received] == [
+        (signals.job_started, job, run),
+        (signals.job_succeeded, job, run),
+    ]
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        JobRun.Status.PENDING,
+        JobRun.Status.SUCCEEDED,
+        JobRun.Status.FAILED,
+        JobRun.Status.SKIPPED,
+    ],
+)
+def test_run_that_is_not_running_is_not_executed(status, received):
+    job = create_job(job_type="echo", cron_expression="0 12 * * *")
+    run = run_in_progress(job)
+    JobRun.objects.filter(pk=run.pk).update(status=status)
+
+    code, output = cron_run("--run", str(run.pk))
+
+    assert code == 1
+    assert output == f"Run {run.pk} is {status}, not running: it cannot be executed.\n"
+    assert JobRun.objects.get(pk=run.pk).started_at == at(9, 30)
+    assert received == []
+
+
+def test_run_that_does_not_exist_prints_an_error():
+    code, output = cron_run("--run", "42")
+
+    assert code == 1
+    assert output == "Run 42 does not exist.\n"
+    assert not JobRun.objects.exists()
+
+
 # Both forms
 
 
@@ -528,6 +579,16 @@ def test_runs_are_logged_as_any_run(caplog):
             "--kwargs cannot be used with --job: the job's kwargs are used.",
             id="kwargs with job",
         ),
+        pytest.param(
+            ["--run", "1", "--job", "1"],
+            "Error: argument --job: not allowed with argument --run",
+            id="run with job",
+        ),
+        pytest.param(
+            ["--run", "1", "--kwargs", "{}"],
+            "--kwargs cannot be used with --run: the run's kwargs are used.",
+            id="kwargs with run",
+        ),
     ],
 )
 def test_misuse_is_a_command_error_that_records_no_run(args, error):
@@ -537,3 +598,12 @@ def test_misuse_is_a_command_error_that_records_no_run(args, error):
     assert str(raised.value) == error
     assert raised.value.returncode == 1
     assert not JobRun.objects.exists()
+
+
+def test_help_does_not_mention_the_internal_run_form(capsys):
+    with pytest.raises(SystemExit):
+        call_command("cron_run", "--help")
+
+    help_text = capsys.readouterr().out
+    assert "--job" in help_text
+    assert "--run" not in help_text
