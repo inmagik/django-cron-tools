@@ -8,6 +8,7 @@ import pytest
 import sentry_sdk
 import time_machine
 from django.conf import settings
+from django.db import connection
 from django.test import override_settings
 from sentry_sdk.transport import Transport
 
@@ -28,7 +29,8 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    # Sequential runs execute in the test's thread, so they see its transaction.
+    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}):
         yield
 
 
@@ -148,7 +150,9 @@ def test_failing_run_produces_exactly_one_event(
 ):
     create_job("fail", message="boom")
 
-    with override_settings(CRON_TOOLS={"HANDLERS": handlers_at_run}):
+    with override_settings(
+        CRON_TOOLS={"HANDLERS": handlers_at_run, "EXECUTOR": "sequential"}
+    ):
         [run] = run_due_jobs(now=at(10, 5))
 
     [event] = sentry_events
@@ -172,6 +176,31 @@ def test_each_run_executes_in_its_own_scope(sentry_events):
         (str(second.pk), str(second_run.pk)),
         (None, None),
     ]
+
+
+# Thread runs use their own connections, so they cannot see the test's
+# transaction, and they write concurrently, which SQLite does not support.
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.skipif(
+    connection.vendor != "postgresql", reason="Thread runs need PostgreSQL."
+)
+@pytest.mark.usefixtures("sentry_app")
+@override_settings(
+    CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "thread", "MAX_WORKERS": 2}
+)
+def test_each_thread_run_executes_in_its_own_scope(sentry_events):
+    first = create_job("fail", message="first")
+    second = create_job("fail", message="second")
+
+    first_run, second_run = run_due_jobs(now=at(10, 5))
+
+    # The two runs proceed concurrently, so their events arrive in any order.
+    assert sorted(
+        (event["tags"]["cron.job_id"], event["tags"]["cron.run_id"])
+        for event in sentry_events
+    ) == sorted(
+        [(str(first.pk), str(first_run.pk)), (str(second.pk), str(second_run.pk))]
+    )
 
 
 @pytest.mark.usefixtures("sentry_app")
