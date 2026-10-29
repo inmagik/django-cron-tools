@@ -1,5 +1,9 @@
+import pytest
 from django.core.checks import Error, run_checks
 from django.test import override_settings
+
+# Model checks query SQLite to see whether it supports JSONField.
+pytestmark = pytest.mark.django_db
 
 
 def messages_with_id(check_id):

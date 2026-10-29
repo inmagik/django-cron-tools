@@ -78,3 +78,5 @@ extend-exclude = [".agents", ".claude"]
 
 [tool.ruff.lint]
 extend-select = ["W", "I", "B", "UP"]
+# Django's declarative class attributes (Meta, migrations, admin) are mutable by design.
+ignore = ["RUF012"]
