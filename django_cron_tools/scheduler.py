@@ -32,11 +32,8 @@ def run_due_jobs(now=None):
         with ExecutionPool() as pool:
             while True:
                 pool.wait_for_capacity()
-                run = this_pass.claim_next()
-                if run is None:
+                if (run := this_pass.claim_and_submit(pool)) is None:
                     break
-                if run.status == JobRun.Status.RUNNING:
-                    pool.submit(run)
                 runs.append(run)
         run_retention(this_pass.now)
     return runs
@@ -56,7 +53,17 @@ class Pass:
         self.started_at = timezone.now()
         self.now = self.started_at if now is None else now
 
-    def claim_next(self):
+    def claim_and_submit(self, pool):
+        """Claim the next run, and submit it to ``pool`` unless it was skipped.
+
+        Return the run, or None once there is nothing left to claim.
+        """
+        run = self._claim_next()
+        if run is not None and run.status == JobRun.Status.RUNNING:
+            pool.submit(run)
+        return run
+
+    def _claim_next(self):
         """Claim a pending manual run, else a due job; None once neither remains.
 
         Manual runs are claimed before due jobs (SPEC §6.8).

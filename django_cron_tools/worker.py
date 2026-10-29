@@ -96,11 +96,8 @@ class WorkerLoop:
         this_pass = Pass(self.worker, now)
         mark_abandoned_runs()
         while not self._stopping and self.pool.free_capacity > 0:
-            run = this_pass.claim_next()
-            if run is None:
+            if this_pass.claim_and_submit(self.pool) is None:
                 break
-            if run.status == JobRun.Status.RUNNING:
-                self.pool.submit(run)
         now = this_pass.now
         if (
             self._retention_ran_at is None
