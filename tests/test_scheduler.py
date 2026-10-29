@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 import time_machine
@@ -19,6 +19,9 @@ HANDLERS = {
     "unrepresentable": "tests.handlers.unrepresentable",
 }
 
+# Europe/Rome springs forward on 2026-03-29 and falls back on 2026-10-25.
+IN_ROME = {"HANDLERS": HANDLERS, "TIME_ZONE": "Europe/Rome"}
+
 pytestmark = [
     pytest.mark.django_db,
     pytest.mark.usefixtures("handlers"),
@@ -33,6 +36,10 @@ def handlers():
 
 def at(hour, minute=0, second=0, day=1):
     return datetime(2026, 1, day, hour, minute, second, tzinfo=timezone.utc)
+
+
+def utc(*args):
+    return datetime(*args, tzinfo=timezone.utc)
 
 
 def create_job(created_at, **fields):
@@ -121,6 +128,37 @@ def test_disabled_job_does_not_run():
     )
 
     assert run_due_jobs(now=at(11, 5)) == []
+
+
+def occurrences_run_between(start, end):
+    """Run a pass every 15 minutes from ``start`` to ``end``; return each run's occurrence."""
+    runs = []
+    now = start
+    while now <= end:
+        runs += run_due_jobs(now=now)
+        now += timedelta(minutes=15)
+    return [run.scheduled_for for run in runs]
+
+
+@override_settings(CRON_TOOLS=IN_ROME)
+def test_daily_job_skips_the_night_its_time_does_not_exist():
+    create_job(utc(2026, 3, 27, 12), job_type="echo", cron_expression="30 2 * * *")
+
+    assert occurrences_run_between(utc(2026, 3, 27, 12), utc(2026, 3, 31)) == [
+        utc(2026, 3, 28, 1, 30),  # 02:30 CET
+        utc(2026, 3, 30, 0, 30),  # 02:30 CEST
+    ]
+
+
+@override_settings(CRON_TOOLS=IN_ROME)
+def test_daily_job_runs_once_on_the_night_its_time_is_repeated():
+    create_job(utc(2026, 10, 23, 12), job_type="echo", cron_expression="30 2 * * *")
+
+    assert occurrences_run_between(utc(2026, 10, 23, 12), utc(2026, 10, 27)) == [
+        utc(2026, 10, 24, 0, 30),
+        utc(2026, 10, 25, 0, 30),  # 02:30 CEST, and not 02:30 CET
+        utc(2026, 10, 26, 1, 30),
+    ]
 
 
 def test_one_shot_job_in_the_past_is_due_immediately():
