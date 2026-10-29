@@ -229,11 +229,19 @@ def test_run_that_finishes_while_a_tick_marks_abandoned_runs_is_not_marked(
 @pytest.mark.django_db(transaction=True)
 @override_settings(CRON_TOOLS={"HEARTBEAT_INTERVAL": 0.05})
 def test_heartbeat_keeps_the_worker_seen_while_the_main_thread_is_busy():
+    beats = set()
     with running_worker() as worker:
-        time.sleep(0.3)  # a long run, executing in the main thread
+        # A long run executing in the main thread, which only watches the row.
+        # Waiting for beats, rather than sleeping a fixed time, keeps a slow
+        # first connection of the heartbeat thread from failing the test.
+        deadline = time.monotonic() + 5
+        while len(beats) < 3 and time.monotonic() < deadline:
+            time.sleep(0.05)
+            last_seen_at = Worker.objects.get(pk=worker.pk).last_seen_at
+            if last_seen_at > worker.started_at:
+                beats.add(last_seen_at)
 
-    worker.refresh_from_db()
-    assert worker.last_seen_at >= worker.started_at + timedelta(seconds=0.2)
+    assert len(beats) >= 3
 
 
 @pytest.mark.django_db(transaction=True)
