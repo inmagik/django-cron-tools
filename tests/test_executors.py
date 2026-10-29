@@ -263,6 +263,7 @@ def test_cron_tick_executes_runs_with_their_executors_and_waits_for_them():
 
 @threaded
 @cron_tools(EXECUTOR="thread")
+@pytest.mark.executor_errors
 def test_thread_run_whose_outcome_cannot_be_recorded_is_logged(caplog):
     due_jobs("delete_own_run")
 

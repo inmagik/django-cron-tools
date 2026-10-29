@@ -27,21 +27,29 @@ class _ExecutorErrors(logging.Handler):
             self.records.append(record)
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "executor_errors: the test expects a pool thread to fail to execute a run",
+    )
+
+
 @pytest.fixture(autouse=True)
-def runs_could_be_executed():
+def runs_could_be_executed(request):
     """Fail the test if a pool thread could not execute or supervise a run.
 
     The executors only log that error, which a test would not notice: for
     instance, a thread run cannot see the test's transaction, so it fails to
     record its start, and the test could pass all the same. The handler is on
-    the root logger, as the library's loggers must have none.
+    the root logger, as the library's loggers must have none. A test that
+    expects the error is marked ``executor_errors``.
     """
     errors = _ExecutorErrors()
     root = logging.getLogger()
     root.addHandler(errors)
     yield
     root.removeHandler(errors)
-    if errors.records:
+    if errors.records and not request.node.get_closest_marker("executor_errors"):
         pytest.fail(
             "A pool thread could not execute or supervise a run:\n"
             + "\n".join(logging.Formatter().format(r) for r in errors.records)
