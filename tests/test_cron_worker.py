@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from django.utils import timezone as django_timezone
 
-from django_cron_tools.executors import Executors
+from django_cron_tools.executors import ExecutionPool
 from django_cron_tools.models import Job, JobRun, Worker
 from django_cron_tools.scheduler import run_due_jobs
 from django_cron_tools.worker import WorkerLoop
@@ -290,8 +290,8 @@ def worker_loop():
     worker = Worker.objects.create(
         hostname="host", pid=4242, executor="thread", started_at=now, last_seen_at=now
     )
-    with Executors() as executors:
-        yield WorkerLoop(worker, executors)
+    with ExecutionPool() as pool:
+        yield WorkerLoop(worker, pool)
 
 
 def test_poll_claims_manual_runs_then_due_jobs_up_to_the_free_capacity(

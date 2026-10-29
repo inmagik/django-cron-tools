@@ -7,7 +7,7 @@ from django.utils.translation import gettext
 
 from . import cron
 from .context import log_extra
-from .executors import Executors
+from .executors import ExecutionPool
 from .liveness import mark_abandoned_runs, running_worker
 from .models import Job, JobRun
 from .retention import run_retention
@@ -29,14 +29,14 @@ def run_due_jobs(now=None):
     with running_worker() as worker:
         this_pass = Pass(worker, now)
         mark_abandoned_runs()
-        with Executors() as executors:
+        with ExecutionPool() as pool:
             while True:
-                executors.wait_for_capacity()
+                pool.wait_for_capacity()
                 run = this_pass.claim_next()
                 if run is None:
                     break
                 if run.status == JobRun.Status.RUNNING:
-                    executors.submit(run)
+                    pool.submit(run)
                 runs.append(run)
         run_retention(this_pass.now)
     return runs

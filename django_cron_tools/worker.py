@@ -11,7 +11,7 @@ from . import registry
 from .conf import cron_settings
 from .exceptions import RunInterrupted
 from .execution import record_failure_outside_run
-from .executors import Executors
+from .executors import ExecutionPool
 from .liveness import mark_abandoned_runs, running_worker
 from .models import JobRun
 from .retention import run_retention
@@ -32,19 +32,19 @@ def run_worker():
     interrupted, but goes on executing until the process exits.
     """
     with running_worker() as worker:
-        executors = Executors()
-        WorkerLoop(worker, executors).run()
-        ended = executors.wait_for_runs(timeout=0)
-        executors.shutdown(wait=False)
+        pool = ExecutionPool()
+        WorkerLoop(worker, pool).run()
+        ended = pool.wait_for_runs(timeout=0)
+        pool.shutdown(wait=False)
     return ended
 
 
 class WorkerLoop:
     """The main loop of a worker, which polls for work (SPEC §7.1)."""
 
-    def __init__(self, worker, executors):
+    def __init__(self, worker, pool):
         self.worker = worker
-        self.executors = executors
+        self.pool = pool
         self._retention_ran_at = None
         self._stopping = False
         self._grace_ends_at = None
@@ -77,11 +77,9 @@ class WorkerLoop:
                     self._sleep(
                         cron_settings.POLL_INTERVAL - (time.monotonic() - started)
                     )
-                self.executors.wait_for_runs(
-                    max(self._grace_ends_at - time.monotonic(), 0)
-                )
+                self.pool.wait_for_runs(max(self._grace_ends_at - time.monotonic(), 0))
             finally:
-                self.executors.stop_children()
+                self.pool.stop_children()
                 _fail_interrupted_runs(self.worker)
         finally:
             for signum, handler in previous.items():
@@ -97,12 +95,12 @@ class WorkerLoop:
         """
         this_pass = Pass(self.worker, now)
         mark_abandoned_runs()
-        while not self._stopping and self.executors.free_capacity > 0:
+        while not self._stopping and self.pool.free_capacity > 0:
             run = this_pass.claim_next()
             if run is None:
                 break
             if run.status == JobRun.Status.RUNNING:
-                self.executors.submit(run)
+                self.pool.submit(run)
         now = this_pass.now
         if (
             self._retention_ran_at is None

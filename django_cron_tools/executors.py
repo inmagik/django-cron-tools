@@ -34,11 +34,12 @@ def timeout_for(run):
         return cron_settings.DEFAULT_TIMEOUT
 
 
-class Executors:
-    """The executors of one worker process, sharing its capacity (SPEC §7.2).
+class ExecutionPool:
+    """Where the runs of one worker process execute, within its capacity (SPEC §7.2).
 
-    The capacity is ``MAX_WORKERS`` concurrent runs, across all executors. A
-    worker claims a run only when there is free capacity to execute it.
+    Each run executes with its executor, the strategy of SPEC §2. The capacity
+    is ``MAX_WORKERS`` concurrent runs, across all executors. A worker claims
+    a run only when there is free capacity to execute it.
     """
 
     def __init__(self):
@@ -141,7 +142,7 @@ class _Child:
             [*cron_settings.PROCESS_COMMAND, "--run", str(run.pk)],
             start_new_session=True,
         )
-        # Whether Executors.stop_children() stopped it.
+        # Whether ExecutionPool.stop_children() stopped it.
         self.stopped = False
 
     def is_alive(self):
