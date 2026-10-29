@@ -52,14 +52,16 @@ def execute_run(run):
 def _run_wrappers(run):
     """Enter the run wrappers of the installed apps around the run's execution.
 
-    This is the internal hook that wraps run execution (SPEC §10.3): an app
-    config takes part by defining ``wrap_cron_run(run)``, which returns a
-    context manager. ``django_cron_tools.contrib.sentry`` uses it to execute
-    each run in its own Sentry scope.
+    This is the internal hook that wraps run execution (SPEC §10.3), for the
+    library's own contrib apps; it is not a public API. An installed app's
+    config takes part by defining ``_wrap_cron_run(run)``, which returns a
+    context manager, so that installing the app is all it takes to switch it
+    on. ``django_cron_tools.contrib.sentry`` uses it to execute each run in its
+    own Sentry scope.
     """
     with ExitStack() as stack:
         for config in apps.get_app_configs():
-            wrap = getattr(config, "wrap_cron_run", None)
+            wrap = getattr(config, "_wrap_cron_run", None)
             if wrap is not None:
                 stack.enter_context(wrap(run))
         yield
