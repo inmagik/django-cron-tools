@@ -54,11 +54,9 @@ def _expired_jobs(cutoff):
     # "No pending or running run, and the last run finished before the
     # cutoff" means no run without a finished_at before the cutoff: pending
     # and running runs have no finished_at.
-    return Job.objects.filter(
+    return Job.objects.concluded().filter(
         ~Exists(runs.filter(Q(finished_at__isnull=True) | Q(finished_at__gte=cutoff))),
         Q(Exists(runs)) | Q(updated_at__lt=cutoff),
-        run_at__isnull=False,
-        next_run_at__isnull=True,
     )
 
 

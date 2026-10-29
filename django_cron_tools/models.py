@@ -31,7 +31,20 @@ def _schedule_fields_in(fields):
     return _SCHEDULE_FIELDS if fields is None else _SCHEDULE_FIELDS & set(fields)
 
 
-class JobManager(models.Manager):
+# The concluded jobs: one-shot jobs with no further runs scheduled (SPEC §2).
+_CONCLUDED = models.Q(run_at__isnull=False, next_run_at__isnull=True)
+
+
+class JobQuerySet(models.QuerySet):
+    def concluded(self):
+        """One-shot jobs with no further runs scheduled (SPEC §2)."""
+        return self.filter(_CONCLUDED)
+
+    def not_concluded(self):
+        return self.exclude(_CONCLUDED)
+
+
+class JobManager(models.Manager.from_queryset(JobQuerySet)):
     def schedule(self, job_type, *, cron=None, run_at=None, kwargs=None, **fields):
         """Create a recurring job (``cron``) or a one-shot job (``run_at``) (SPEC §9.1).
 
@@ -230,7 +243,10 @@ class Job(models.Model):
 
     @property
     def is_concluded(self):
-        """A one-shot job with no further runs scheduled (SPEC §2)."""
+        """A one-shot job with no further runs scheduled (SPEC §2).
+
+        This is what JobQuerySet.concluded() selects.
+        """
         return self.is_one_shot and self.next_run_at is None
 
     def run_now(self):

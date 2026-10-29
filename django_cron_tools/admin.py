@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import ValidationError
-from django.db.models import BLANK_CHOICE_DASH, OuterRef, Q, Subquery
+from django.db.models import BLANK_CHOICE_DASH, OuterRef, Subquery
 from django.forms.fields import InvalidJSONInput
 from django.forms.models import BaseInlineFormSet
 from django.template.defaultfilters import linebreaks_filter
@@ -107,13 +107,12 @@ class JobStateListFilter(admin.SimpleListFilter):
         ]
 
     def queryset(self, request, queryset):
-        concluded = Q(run_at__isnull=False, next_run_at__isnull=True)
         if self.value() == "enabled":
-            return queryset.filter(enabled=True).exclude(concluded)
+            return queryset.filter(enabled=True).not_concluded()
         if self.value() == "disabled":
-            return queryset.filter(enabled=False).exclude(concluded)
+            return queryset.filter(enabled=False).not_concluded()
         if self.value() == "concluded":
-            return queryset.filter(concluded)
+            return queryset.concluded()
         return queryset
 
 
