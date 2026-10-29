@@ -251,9 +251,12 @@ def ticks():
             process.wait()
 
 
-def test_ticks_in_several_processes_run_each_due_occurrence_once(ticks):
-    # The ticks claim at the real time. The jobs fell due half an hour ago,
-    # and the recurring ones are not due again for another day.
+def jobs_due_half_an_hour_ago():
+    """Recurring and one-shot jobs for processes that claim at the real time.
+
+    The jobs fell due half an hour ago, and the recurring ones are not due
+    again for another day. Return the time they fell due, and the jobs.
+    """
     due_at = (django_timezone.now() - timedelta(minutes=30)).replace(
         second=0, microsecond=0
     )
@@ -265,7 +268,11 @@ def test_ticks_in_several_processes_run_each_due_occurrence_once(ticks):
         for _ in range(10)
     ]
     one_shot = [create_job(due_at, job_type="echo", run_at=due_at) for _ in range(10)]
-    jobs = recurring + one_shot
+    return due_at, recurring + one_shot
+
+
+def test_ticks_in_several_processes_run_each_due_occurrence_once(ticks):
+    due_at, jobs = jobs_due_half_an_hour_ago()
 
     with rows_locked(*jobs):
         ticks.extend(start_tick() for _ in range(PASSES))
@@ -278,6 +285,42 @@ def test_ticks_in_several_processes_run_each_due_occurrence_once(ticks):
         JobRun.objects.values_list("job_id", "scheduled_for", "status")
     ) == sorted((job.pk, due_at, JobRun.Status.SUCCEEDED) for job in jobs)
     assert Worker.objects.count() == PASSES
+
+
+@pytest.mark.parametrize(
+    "neighbour",
+    [
+        pytest.param("cron_worker", id="next to a worker"),
+        pytest.param("cron_tick", id="next to a tick"),
+    ],
+)
+def test_worker_runs_each_due_occurrence_once_next_to_another_scheduler(
+    child_processes, start_command, neighbour
+):
+    child_processes(
+        {"HANDLERS": HANDLERS, "POLL_INTERVAL": 0.05, "HEARTBEAT_INTERVAL": 0.05}
+    )
+    due_at, jobs = jobs_due_half_an_hour_ago()
+
+    with rows_locked(*jobs):
+        worker = start_command("cron_worker")
+        other = start_command(neighbour)
+        wait_for_waiting_sessions(2)
+    wait_until(
+        lambda: (
+            JobRun.objects.filter(status=JobRun.Status.SUCCEEDED).count() >= len(jobs)
+        )
+    )
+    # The tick exits once it has run everything due; workers need a signal.
+    if neighbour == "cron_tick":
+        assert other.wait() == 0, other.output()
+    else:
+        assert other.stop() == 0, other.output()
+    assert worker.stop() == 0, worker.output()
+
+    assert sorted(
+        JobRun.objects.values_list("job_id", "scheduled_for", "status")
+    ) == sorted((job.pk, due_at, JobRun.Status.SUCCEEDED) for job in jobs)
 
 
 # Manual runs

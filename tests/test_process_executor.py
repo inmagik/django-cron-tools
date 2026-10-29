@@ -1,4 +1,3 @@
-import json
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -51,27 +50,6 @@ def cron_tools(child_processes):
 
     set_cron_tools()
     return set_cron_tools
-
-
-@pytest.fixture
-def signals_sent(tmp_path, monkeypatch):
-    """The signals sent so far, here or in children, as tuples of:
-
-    signal name, PID of its sender, run ID and the exception's type name.
-    """
-    log = tmp_path / "signals.jsonl"
-    monkeypatch.setenv("SIGNAL_LOG", str(log))
-
-    def read():
-        if not log.exists():
-            return []
-        entries = [json.loads(line) for line in log.read_text().splitlines()]
-        return [
-            (entry["signal"], entry["pid"], entry["run"], entry["exception"])
-            for entry in entries
-        ]
-
-    return read
 
 
 def due_job(job_type, **kwargs):

@@ -51,7 +51,11 @@ class Executors:
         return self
 
     def __exit__(self, *exc_info):
-        self._threads.shutdown(wait=True)
+        self.shutdown()
+
+    def shutdown(self, wait=True):
+        """Release the pool threads, once the runs in flight end if ``wait``."""
+        self._threads.shutdown(wait=wait)
 
     @property
     def free_capacity(self):
@@ -62,6 +66,13 @@ class Executors:
     def wait_for_capacity(self):
         while self.free_capacity < 1:
             wait(self._in_flight, return_when=FIRST_COMPLETED)
+
+    def wait_for_runs(self, timeout=None):
+        """Wait up to ``timeout`` seconds for the runs in flight to end.
+
+        Return whether they have all ended.
+        """
+        return not wait(self._in_flight, timeout).not_done
 
     def submit(self, run):
         """Execute ``run`` with its executor.
