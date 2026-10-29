@@ -44,8 +44,10 @@ def run_due_jobs(now=None):
 class Pass:
     """One pass of a scheduler over the work to claim (SPEC §7.1, §8.2).
 
-    The pass claims the jobs due at ``now``, which is the time it started
-    unless it is injected, for tests (SPEC §9.3).
+    The pass claims the manual runs requested by the time it started, then
+    the jobs due at ``now``, which is that time unless it is injected, for
+    tests (SPEC §9.3). Runs requested during the pass, such as by its own
+    runs, are left to the next pass, so that a pass always ends.
     """
 
     def __init__(self, worker, now=None):
@@ -59,7 +61,7 @@ class Pass:
         Manual runs are claimed before due jobs (SPEC §6.8).
         """
         while True:
-            if (pending := _next_pending_run()) is not None:
+            if (pending := _next_pending_run(self.started_at)) is not None:
                 run = _claim_pending(pending, self.worker)
             elif (job := _next_due_job(self.now)) is not None:
                 run = _claim(job, self.worker, self._time_of_claim())
@@ -77,9 +79,11 @@ class Pass:
         return self.now + (timezone.now() - self.started_at)
 
 
-def _next_pending_run():
+def _next_pending_run(requested_by):
     return (
-        JobRun.objects.filter(status=JobRun.Status.PENDING)
+        JobRun.objects.filter(
+            status=JobRun.Status.PENDING, created_at__lte=requested_by
+        )
         .order_by("created_at", "pk")
         .first()
     )

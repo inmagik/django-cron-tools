@@ -235,6 +235,7 @@ Manual runs:
 - work on disabled and concluded jobs too;
 - leave `next_run_at` and `retry_count` unchanged, and are never retried;
 - follow the [overlap](#overlap) rule;
+- are claimed by the first scheduler pass that starts after they are requested: a run requested during a pass of `cron_tick`, for instance by a handler, waits for the next tick;
 - stay pending while no scheduler is running.
 
 The admin's *Run now* action calls `run_now()` for the selected jobs. To run a job in your terminal instead, and see its result there, use [`cron_run --job`](observability.md#running-a-handler-by-hand-cron_run).

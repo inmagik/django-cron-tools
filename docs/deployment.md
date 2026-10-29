@@ -17,7 +17,7 @@ The examples on this page build on the [quickstart](../README.md#quickstart).
 2. claims pending manual runs, then due jobs, while it has free capacity (`MAX_WORKERS`), and hands each run to its executor;
 3. deletes old runs once an hour ([Retention](observability.md#run-history-and-retention)).
 
-`python manage.py cron_tick` does one pass: it fails abandoned runs, then claims and executes manual runs and due jobs until none remain, waits for all of them to finish, runs retention and exits. Run it every minute. Its exit code does not reflect the outcome of the runs: check them in the admin or with [signals](observability.md#signals).
+`python manage.py cron_tick` does one pass: it fails abandoned runs, then claims and executes the manual runs requested before it started and the jobs due then, until none remain, waits for all of them to finish, runs retention and exits. Run it every minute. Its exit code does not reflect the outcome of the runs: check them in the admin or with [signals](observability.md#signals).
 
 Prefer `cron_worker` where a long-running process is possible:
 

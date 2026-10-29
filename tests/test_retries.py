@@ -49,6 +49,11 @@ def pass_at(now):
         return run_due_jobs()
 
 
+def run_now(job, requested_at):
+    with time_machine.travel(requested_at, tick=False):
+        return job.run_now()
+
+
 def failing_hourly_job(**fields):
     """A job created at 09:00:30 that is due at 10:00 and whose handler raises."""
     return create_job(
@@ -213,7 +218,7 @@ def test_failed_manual_run_is_not_retried():
         at(9), job_type="fail", kwargs={"message": "boom"}, run_at=at(9), max_retries=2
     )
     Job.objects.filter(pk=job.pk).update(next_run_at=None)  # concluded
-    job.run_now()
+    run_now(job, at(9, 10))
 
     [run] = pass_at(at(9, 30))
 
@@ -228,7 +233,7 @@ def test_successful_manual_run_leaves_a_pending_retry_alone():
         at(9, 0, 30), job_type="echo", cron_expression="0 * * * *", max_retries=2
     )
     Job.objects.filter(pk=job.pk).update(retry_count=1, next_run_at=at(10, 5))
-    job.run_now()
+    run_now(job, at(10))
 
     [manual] = pass_at(at(10, 1))
     [retry] = pass_at(at(10, 5, 10))

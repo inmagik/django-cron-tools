@@ -10,6 +10,7 @@ from django_cron_tools.scheduler import run_due_jobs
 
 HANDLERS = {
     "echo": "tests.handlers.echo",
+    "request_another_run": "tests.handlers.request_another_run",
 }
 
 pytestmark = [
@@ -122,6 +123,19 @@ def test_pass_claims_manual_runs_oldest_first_and_before_due_jobs():
         at(10, 15),
         at(10, 20),
     ]
+
+
+def test_pass_leaves_manual_runs_requested_after_it_started_to_the_next_pass():
+    job = Job.objects.create(
+        job_type="request_another_run",
+        cron_expression="0 3 * * *",
+        kwargs={"limit": 3},
+    )
+    requested = job.run_now()
+
+    assert run_due_jobs() == [requested]
+    [next_request] = job.runs.filter(status=JobRun.Status.PENDING)
+    assert run_due_jobs() == [next_request]
 
 
 def test_run_now_leaves_the_schedule_and_retry_count_alone():

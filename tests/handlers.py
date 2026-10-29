@@ -214,3 +214,9 @@ traveller = None
 def take_minutes(minutes):
     """Take ``minutes`` minutes by the test's clock, as a long run would."""
     traveller.shift(timedelta(minutes=minutes))
+
+
+def request_another_run(context, limit):
+    """Ask for another run of the run's job, until the job has had ``limit`` runs."""
+    if context.job.runs.count() < limit:
+        context.job.run_now()
