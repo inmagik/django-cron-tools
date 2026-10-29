@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from . import cron
 from .conf import cron_settings
-from .execution import execute_run
+from .executors import Executors
 from .models import Job, JobRun, Worker
 
 
@@ -14,6 +14,8 @@ def run_due_jobs(now=None):
     """Claim and execute every job due at ``now``; return the runs created.
 
     This is the single pass that ``cron_tick`` performs (SPEC §8.2, §9.3).
+    Runs execute with their configured executors, and the pass returns once
+    all of them have finished.
     """
     if now is None:
         now = timezone.now()
@@ -27,15 +29,27 @@ def run_due_jobs(now=None):
     )
     runs = []
     try:
-        while (job := _next_due_job(now)) is not None:
-            run = _claim(job, worker, now)
-            if run is not None:
-                execute_run(run)
+        with Executors() as executors:
+            while True:
+                executors.wait_for_capacity()
+                run = _claim_next(worker, now)
+                if run is None:
+                    break
+                executors.submit(run)
                 runs.append(run)
     finally:
         worker.stopped_at = timezone.now()
         worker.save(update_fields=["stopped_at"])
     return runs
+
+
+def _claim_next(worker, now):
+    """Claim the next due occurrence, or return None once nothing is due."""
+    while (job := _next_due_job(now)) is not None:
+        run = _claim(job, worker, now)
+        if run is not None:
+            return run
+    return None
 
 
 def _next_due_job(now):

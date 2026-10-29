@@ -19,8 +19,11 @@ HANDLERS = {
     "unrepresentable": "tests.handlers.unrepresentable",
 }
 
+# Sequential runs execute in the test's thread, so they see its transaction.
+SEQUENTIAL = {"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}
+
 # Europe/Rome springs forward on 2026-03-29 and falls back on 2026-10-25.
-IN_ROME = {"HANDLERS": HANDLERS, "TIME_ZONE": "Europe/Rome"}
+IN_ROME = {**SEQUENTIAL, "TIME_ZONE": "Europe/Rome"}
 
 pytestmark = [
     pytest.mark.django_db,
@@ -30,7 +33,7 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    with override_settings(CRON_TOOLS=SEQUENTIAL):
         yield
 
 
@@ -206,7 +209,7 @@ def test_result_is_stored_as_json_or_else_as_repr(job_type, kwargs, stored):
 
 
 def test_result_over_the_size_limit_is_stored_as_truncated_repr():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "RESULT_MAX_SIZE": 20}):
+    with override_settings(CRON_TOOLS={**SEQUENTIAL, "RESULT_MAX_SIZE": 20}):
         run = run_once("text", length=30)
 
     assert run.result == "'" + "x" * 19
