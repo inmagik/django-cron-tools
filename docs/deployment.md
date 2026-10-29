@@ -103,7 +103,7 @@ Each scheduler process records a heartbeat in its worker row every `HEARTBEAT_IN
 
 Liveness compares timestamps written by different hosts, so keep their clocks synchronised. If a worker cannot reach the database for longer than `WORKER_TIMEOUT`, other workers may take its runs for abandoned. When such a run then ends, the first outcome recorded stands, and the later one is dropped with a warning in the logs.
 
-`cron_health` tells whether some worker has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
+`cron_health` tells whether some scheduler process has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
 
 ## docker-compose
 
@@ -164,7 +164,7 @@ spec:
 
 - More than one replica is safe, and keeps jobs running while a pod restarts.
 - `terminationGracePeriodSeconds` must exceed `SHUTDOWN_GRACE + KILL_GRACE` ([Shutdown](#shutdown)). Kubernetes' default is 30 seconds.
-- `cron_health` succeeds if *any* worker sent a heartbeat recently, not necessarily the one in this pod: it checks the scheduler as a whole.
+- `cron_health` succeeds if *any* scheduler process sent a heartbeat recently, not necessarily the one in this pod: it checks the scheduler as a whole.
 
 The alternative is a CronJob that runs `cron_tick` every minute. Allow concurrent jobs: overlapping ticks are safe.
 
