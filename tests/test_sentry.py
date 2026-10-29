@@ -243,6 +243,32 @@ def test_ad_hoc_run_event_has_no_job_id_and_no_schedule(sentry_events):
     }
 
 
+@pytest.mark.usefixtures("sentry_app")
+def test_abandoned_run_event_is_tagged_with_the_run(sentry_events):
+    # A run left running by a worker that has disappeared (SPEC §7.4).
+    job = create_job("fail", message="boom")
+    Job.objects.filter(pk=job.pk).update(next_run_at=None)
+    run = JobRun.objects.create(
+        job=job,
+        job_type="fail",
+        kwargs={"message": "boom"},
+        status=JobRun.Status.RUNNING,
+        trigger=JobRun.Trigger.SCHEDULE,
+        worker=None,
+    )
+
+    run_due_jobs(now=at(10, 5))
+
+    [event] = sentry_events
+    assert event["exception"]["values"][-1]["type"] == "RunAbandoned"
+    assert cron_tags(event) == {
+        "cron.job_type": "fail",
+        "cron.job_id": str(job.pk),
+        "cron.run_id": str(run.pk),
+        "cron.trigger": "schedule",
+    }
+
+
 IMPORT_THE_CORE = """
 import importlib, pkgutil, sys
 import django

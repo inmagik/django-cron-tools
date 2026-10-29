@@ -58,6 +58,9 @@ def run_in_progress(job, since):
 
 def pass_at(now):
     with time_machine.travel(now, tick=False):
+        # The workers of the runs in progress are alive: their heartbeats keep
+        # them seen, so the pass does not take their runs for abandoned.
+        Worker.objects.filter(stopped_at=None).update(last_seen_at=now)
         return run_due_jobs()
 
 

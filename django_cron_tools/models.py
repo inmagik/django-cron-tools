@@ -1,5 +1,6 @@
 import copy
 import uuid
+from datetime import timedelta
 from zoneinfo import ZoneInfo
 
 import django
@@ -308,6 +309,19 @@ class Job(models.Model):
         )
 
 
+def _seen_alive_since(now=None):
+    """The oldest ``last_seen_at`` of a worker alive at ``now`` (SPEC §4.3)."""
+    if now is None:
+        now = timezone.now()
+    return now - timedelta(seconds=cron_settings.WORKER_TIMEOUT)
+
+
+class WorkerQuerySet(models.QuerySet):
+    def alive(self, now=None):
+        """The workers alive at ``now``: not stopped, and seen within WORKER_TIMEOUT."""
+        return self.filter(stopped_at=None, last_seen_at__gte=_seen_alive_since(now))
+
+
 class Worker(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     hostname = models.CharField(_("hostname"), max_length=255)
@@ -317,9 +331,16 @@ class Worker(models.Model):
     last_seen_at = models.DateTimeField(_("last seen at"), db_index=True)
     stopped_at = models.DateTimeField(_("stopped at"), null=True, blank=True)
 
+    objects = WorkerQuerySet.as_manager()
+
     class Meta:
         verbose_name = _("worker")
         verbose_name_plural = _("workers")
+
+    @property
+    def is_alive(self):
+        """Not stopped, and seen within WORKER_TIMEOUT (SPEC §4.3)."""
+        return self.stopped_at is None and self.last_seen_at >= _seen_alive_since()
 
 
 class JobRun(models.Model):
