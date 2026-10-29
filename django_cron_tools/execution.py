@@ -142,6 +142,19 @@ def record_failure(run, reason, exception, formatted_traceback="", *, error=None
     signals.job_failed.send_robust(JobRun, job=run.job, run=run, exception=exception)
 
 
+def record_failure_outside_run(
+    run, reason, exception, formatted_traceback="", *, error=None
+):
+    """Record a failure of ``run`` found outside its execution, as record_failure().
+
+    That is a failure that the run could not record itself, such as a timeout,
+    a crashed child, or an abandoned or interrupted run. It is recorded inside
+    the run wrappers, as if the run had failed itself (SPEC §10.3).
+    """
+    with _run_wrappers(run):
+        record_failure(run, reason, exception, formatted_traceback, error=error)
+
+
 def _finish(run):
     """Store the run's outcome and apply the retry rules, atomically (SPEC §7.1).
 

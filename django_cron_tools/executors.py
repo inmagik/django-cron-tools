@@ -12,7 +12,7 @@ from . import registry
 from .conf import cron_settings
 from .context import log_extra
 from .exceptions import ChildProcessFailed, HandlerNotRegistered, RunTimeout
-from .execution import _run_wrappers, execute_run, record_failure
+from .execution import execute_run, record_failure_outside_run
 from .models import JobRun
 
 logger = logging.getLogger(__name__)
@@ -89,7 +89,7 @@ class Executors:
             try:
                 child = _Child(run)
             except OSError as exc:
-                _fail(
+                record_failure_outside_run(
                     run,
                     JobRun.FailureReason.EXCEPTION,
                     exc,
@@ -170,7 +170,7 @@ class _Child:
             exception = ChildProcessFailed(error)
         run.refresh_from_db()
         if run.status == JobRun.Status.RUNNING:
-            _fail(run, reason, exception, error=error)
+            record_failure_outside_run(run, reason, exception, error=error)
 
 
 def _stop(children):
@@ -184,13 +184,3 @@ def _stop(children):
         except subprocess.TimeoutExpired:
             child.process.kill()
             child.process.wait()
-
-
-def _fail(run, reason, exception, formatted_traceback="", error=None):
-    """Record a failure of ``run`` that its child did not record.
-
-    It is recorded inside the run wrappers, as if the child had recorded it
-    (SPEC §10.3).
-    """
-    with _run_wrappers(run):
-        record_failure(run, reason, exception, formatted_traceback, error=error)

@@ -12,7 +12,7 @@ from django.utils.translation import gettext
 
 from .conf import cron_settings
 from .exceptions import RunAbandoned
-from .execution import _run_wrappers, record_failure
+from .execution import record_failure_outside_run
 from .models import JobRun, Worker
 
 logger = logging.getLogger(__name__)
@@ -105,11 +105,9 @@ def mark_abandoned_runs(now=None):
         .order_by("pk")
     )
     for run in abandoned:
-        # Recorded inside the run wrappers, as if the run had failed itself.
-        with _run_wrappers(run):
-            record_failure(
-                run, JobRun.FailureReason.ABANDONED, RunAbandoned(_why_abandoned(run))
-            )
+        record_failure_outside_run(
+            run, JobRun.FailureReason.ABANDONED, RunAbandoned(_why_abandoned(run))
+        )
 
 
 def _why_abandoned(run):

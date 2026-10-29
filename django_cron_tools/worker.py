@@ -10,7 +10,7 @@ from django.utils.translation import gettext
 from . import registry
 from .conf import cron_settings
 from .exceptions import RunInterrupted
-from .execution import _run_wrappers, record_failure
+from .execution import record_failure_outside_run
 from .executors import Executors
 from .liveness import mark_abandoned_runs, running_worker
 from .models import JobRun
@@ -139,13 +139,11 @@ def _fail_interrupted_runs(worker):
         .order_by("pk")
     )
     for run in interrupted:
-        # Recorded inside the run wrappers, as if the run had failed itself.
-        with _run_wrappers(run):
-            record_failure(
-                run,
-                JobRun.FailureReason.INTERRUPTED,
-                RunInterrupted(
-                    gettext("Worker %(worker)s shut down before the run completed.")
-                    % {"worker": worker.pk}
-                ),
-            )
+        record_failure_outside_run(
+            run,
+            JobRun.FailureReason.INTERRUPTED,
+            RunInterrupted(
+                gettext("Worker %(worker)s shut down before the run completed.")
+                % {"worker": worker.pk}
+            ),
+        )
