@@ -31,9 +31,14 @@ class RunContext:
             trigger=run.trigger,
             logger=_RunLogger(
                 logging.getLogger(f"django_cron_tools.handlers.{run.job_type}"),
-                {"job_id": run.job_id, "job_type": run.job_type, "run_id": run.pk},
+                log_extra(run),
             ),
         )
+
+
+def log_extra(run):
+    """The ``extra`` of every log record about ``run`` (SPEC §5.3, §10.2)."""
+    return {"job_id": run.job_id, "job_type": run.job_type, "run_id": run.pk}
 
 
 class _RunLogger(logging.LoggerAdapter):

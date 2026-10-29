@@ -7,6 +7,7 @@ from django import db
 
 from . import registry
 from .conf import cron_settings
+from .context import log_extra
 from .exceptions import HandlerNotRegistered
 from .execution import execute_run
 
@@ -66,10 +67,6 @@ def _execute_in_thread(run):
     try:
         execute_run(run)
     except Exception:  # the pool would keep it in a future nobody reads
-        logger.exception(
-            "Run %s could not be executed.",
-            run.pk,
-            extra={"job_id": run.job_id, "job_type": run.job_type, "run_id": run.pk},
-        )
+        logger.exception("Run %s could not be executed.", run.pk, extra=log_extra(run))
     finally:
         db.connections.close_all()

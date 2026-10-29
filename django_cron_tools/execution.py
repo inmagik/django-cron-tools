@@ -1,47 +1,90 @@
 """The one code path that executes a run and records its outcome (SPEC §7.1)."""
 
 import json
+import logging
 import os
 import traceback
 
 from django.core.serializers.json import DjangoJSONEncoder
 from django.utils import timezone
 
-from . import registry
+from . import registry, signals
 from .conf import cron_settings
-from .context import RunContext
+from .context import RunContext, log_extra
 from .exceptions import HandlerNotRegistered, InvalidKwargs
 from .invocation import check_kwargs, invoke
 from .models import JobRun
+
+logger = logging.getLogger(__name__)
 
 
 def execute_run(run):
     run.started_at = timezone.now()
     run.pid = os.getpid()
     run.save(update_fields=["started_at", "pid"])
+    logger.info("Run %s of %r started.", run.pk, run.job_type, extra=log_extra(run))
 
     try:
         handler = _checked_handler(run)
     except HandlerNotRegistered as exc:
-        _record_failure(run, JobRun.FailureReason.NOT_REGISTERED, exc)
+        record_failure(run, JobRun.FailureReason.NOT_REGISTERED, exc)
     except InvalidKwargs as exc:
-        _record_failure(run, JobRun.FailureReason.INVALID_KWARGS, exc)
+        record_failure(run, JobRun.FailureReason.INVALID_KWARGS, exc)
     except Exception as exc:  # noqa: BLE001 - an import failure is recorded (§5.1)
-        _record_failure(
-            run, JobRun.FailureReason.EXCEPTION, exc, traceback.format_exc()
-        )
+        record_failure(run, JobRun.FailureReason.EXCEPTION, exc, traceback.format_exc())
     else:
-        try:
-            result = _stored_result(
-                invoke(handler, RunContext.for_run(run), run.kwargs)
-            )
-        except Exception as exc:  # noqa: BLE001 - any handler failure is recorded (§5.5)
-            _record_failure(
-                run, JobRun.FailureReason.EXCEPTION, exc, traceback.format_exc()
-            )
-        else:
-            run.status = JobRun.Status.SUCCEEDED
-            run.result = result
+        _invoke(run, handler)
+
+
+def _checked_handler(run):
+    """Load the run's handler, once the pre-invocation checks pass (SPEC §5.5)."""
+    handler = registry.get_entry(run.job_type).load()
+    check_kwargs(handler, run.kwargs)
+    return handler
+
+
+def _invoke(run, handler):
+    """Invoke the handler and record its outcome, with the signals of SPEC §10.1."""
+    signals.job_started.send_robust(JobRun, job=run.job, run=run)
+    try:
+        value = invoke(handler, RunContext.for_run(run), run.kwargs)
+        result = _stored_result(value)
+    except Exception as exc:  # noqa: BLE001 - any handler failure is recorded (§5.5)
+        record_failure(run, JobRun.FailureReason.EXCEPTION, exc, traceback.format_exc())
+    else:
+        run.status = JobRun.Status.SUCCEEDED
+        run.result = result
+        _finish(run)
+        logger.info(
+            "Run %s of %r succeeded.", run.pk, run.job_type, extra=log_extra(run)
+        )
+        signals.job_succeeded.send_robust(JobRun, job=run.job, run=run, result=value)
+
+
+def record_failure(run, reason, exception, formatted_traceback=""):
+    """Record that ``run`` failed for ``reason``, log it, then send ``job_failed``.
+
+    ``exception`` is the handler's own, or a library exception (SPEC §9.5) for a
+    failure that the library detected.
+    """
+    run.status = JobRun.Status.FAILED
+    run.failure_reason = reason
+    run.error = f"{type(exception).__name__}: {exception}"
+    run.traceback = formatted_traceback
+    _finish(run)
+    logger.error(
+        "Run %s of %r failed (%s): %s",
+        run.pk,
+        run.job_type,
+        reason,
+        run.error,
+        exc_info=exception,
+        extra=log_extra(run),
+    )
+    signals.job_failed.send_robust(JobRun, job=run.job, run=run, exception=exception)
+
+
+def _finish(run):
     run.finished_at = timezone.now()
     run.save(
         update_fields=[
@@ -53,20 +96,6 @@ def execute_run(run):
             "finished_at",
         ]
     )
-
-
-def _checked_handler(run):
-    """Load the run's handler, once the pre-invocation checks pass (SPEC §5.5)."""
-    handler = registry.get_entry(run.job_type).load()
-    check_kwargs(handler, run.kwargs)
-    return handler
-
-
-def _record_failure(run, reason, exc, formatted_traceback=""):
-    run.status = JobRun.Status.FAILED
-    run.failure_reason = reason
-    run.error = f"{type(exc).__name__}: {exc}"
-    run.traceback = formatted_traceback
 
 
 def _stored_result(value):
