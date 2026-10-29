@@ -65,7 +65,8 @@ class WorkerLoop:
         worker meanwhile leaves the run to be found abandoned (SPEC §7.4).
         """
         previous = {
-            signum: signal.signal(signum, self._stop) for signum in STOP_SIGNALS
+            signum: signal.signal(signum, self._on_stop_signal)
+            for signum in STOP_SIGNALS
         }
         try:
             registry.import_handlers()
@@ -118,7 +119,7 @@ class WorkerLoop:
             except queue.Empty:
                 pass
 
-    def _stop(self, signum, frame):
+    def _on_stop_signal(self, signum, frame):
         """Stop claiming, and give the runs in flight SHUTDOWN_GRACE to end."""
         if self._stopping:
             return

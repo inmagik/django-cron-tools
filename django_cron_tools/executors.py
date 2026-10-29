@@ -113,7 +113,7 @@ class Executors:
         children = [child for child in self._children if child.is_alive()]
         for child in children:
             child.stopped = True
-        _stop(children)
+        _terminate(children)
 
 
 def _in_thread(work, run):
@@ -158,7 +158,7 @@ class _Child:
         try:
             self.process.wait(timeout)
         except subprocess.TimeoutExpired:
-            _stop([self])
+            _terminate([self])
             reason = JobRun.FailureReason.TIMEOUT
             exception = RunTimeout(f"The run exceeded its timeout of {timeout}s.")
             error = None
@@ -173,7 +173,7 @@ class _Child:
             record_failure_outside_run(run, reason, exception, error=error)
 
 
-def _stop(children):
+def _terminate(children):
     """Send SIGTERM to ``children``, then SIGKILL to those alive after KILL_GRACE."""
     for child in children:
         child.process.terminate()

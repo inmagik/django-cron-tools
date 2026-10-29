@@ -165,10 +165,13 @@ def _finish(run):
     stored outcome into ``run`` and logs a warning.
     """
     run.finished_at = timezone.now()
-    found = _describe_outcome(run)
+    outcome = _describe_outcome(run)
     with transaction.atomic():
-        stored = JobRun.objects.filter(pk=run.pk, status=JobRun.Status.RUNNING).update(
-            **{field: getattr(run, field) for field in _OUTCOME_FIELDS}
+        stored = (
+            JobRun.objects.filter(pk=run.pk, status=JobRun.Status.RUNNING).update(
+                **{field: getattr(run, field) for field in _OUTCOME_FIELDS}
+            )
+            == 1
         )
         # Manual runs, and runs that have no job, are outside the schedule:
         # they leave the job's retries alone (SPEC §6.6, §6.8).
@@ -181,10 +184,10 @@ def _finish(run):
             run.pk,
             run.job_type,
             _describe_outcome(run),
-            found,
+            outcome,
             extra=log_extra(run),
         )
-    return bool(stored)
+    return stored
 
 
 def _describe_outcome(run):
