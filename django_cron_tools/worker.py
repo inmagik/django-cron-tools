@@ -11,7 +11,7 @@ from . import registry
 from .conf import cron_settings
 from .exceptions import RunInterrupted
 from .execution import _run_wrappers, record_failure
-from .executors import Executors, executor_for
+from .executors import Executors
 from .liveness import mark_abandoned_runs, running_worker
 from .models import JobRun
 from .retention import run_retention
@@ -39,14 +39,6 @@ def run_worker():
     return ended
 
 
-class _GraceExpired(KeyboardInterrupt):
-    """The shutdown grace ended while a run executed in the main thread.
-
-    It is a KeyboardInterrupt because code expects to be interrupted by one:
-    psycopg, for one, then cancels the query in progress.
-    """
-
-
 class WorkerLoop:
     """The main loop of a worker, which polls for work (SPEC §7.1)."""
 
@@ -56,7 +48,6 @@ class WorkerLoop:
         self._retention_ran_at = None
         self._stopping = False
         self._grace_ends_at = None
-        self._in_sequential_run = False
         # The stop signal handler puts the signal here, to wake the loop up.
         # A SimpleQueue, unlike an Event, can be used from a signal handler.
         self._stop_signals = queue.SimpleQueue()
@@ -67,12 +58,14 @@ class WorkerLoop:
         Once the signal arrives, nothing new is claimed. The runs in flight
         have SHUTDOWN_GRACE to end, then the children of process runs are
         stopped, and the worker's runs still running fail as interrupted.
+
+        A sequential run executes in this thread, which cannot stop it: one
+        executing when the signal arrives ends first, however long it takes,
+        and the shutdown goes on from there. A process manager that kills the
+        worker meanwhile leaves the run to be found abandoned (SPEC §7.4).
         """
-        handlers = dict.fromkeys(STOP_SIGNALS, self._stop)
-        handlers[signal.SIGALRM] = self._end_grace
         previous = {
-            signum: signal.signal(signum, handler)
-            for signum, handler in handlers.items()
+            signum: signal.signal(signum, self._stop) for signum in STOP_SIGNALS
         }
         try:
             registry.import_handlers()
@@ -86,10 +79,7 @@ class WorkerLoop:
                 self.executors.wait_for_runs(
                     max(self._grace_ends_at - time.monotonic(), 0)
                 )
-            except _GraceExpired:
-                pass
             finally:
-                signal.setitimer(signal.ITIMER_REAL, 0)
                 self.executors.stop_children()
                 _fail_interrupted_runs(self.worker)
         finally:
@@ -111,7 +101,7 @@ class WorkerLoop:
             if run is None:
                 break
             if run.status == JobRun.Status.RUNNING:
-                self._submit(run)
+                self.executors.submit(run)
         now = this_pass.now
         if (
             self._retention_ran_at is None
@@ -119,18 +109,6 @@ class WorkerLoop:
         ):
             run_retention(now)
             self._retention_ran_at = now
-
-    def _submit(self, run):
-        if executor_for(run) != "sequential":
-            self.executors.submit(run)
-            return
-        # The run executes in this thread, which cannot wait for it to end:
-        # the alarm at the end of the grace interrupts it instead.
-        self._in_sequential_run = True
-        try:
-            self.executors.submit(run)
-        finally:
-            self._in_sequential_run = False
 
     def _sleep(self, seconds):
         """Sleep for ``seconds``, or until a stop signal arrives."""
@@ -145,15 +123,8 @@ class WorkerLoop:
         if self._stopping:
             return
         self._stopping = True
-        grace = cron_settings.SHUTDOWN_GRACE
-        self._grace_ends_at = time.monotonic() + grace
-        # setitimer() takes 0 to mean no alarm.
-        signal.setitimer(signal.ITIMER_REAL, max(grace, 0.001))
+        self._grace_ends_at = time.monotonic() + cron_settings.SHUTDOWN_GRACE
         self._stop_signals.put(signum)
-
-    def _end_grace(self, signum, frame):
-        if self._in_sequential_run:
-            raise _GraceExpired
 
 
 def _fail_interrupted_runs(worker):

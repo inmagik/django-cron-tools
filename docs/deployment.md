@@ -93,9 +93,9 @@ On SIGTERM or SIGINT, `cron_worker`:
 4. fails the runs that are still in progress, with reason `interrupted`; the job's [retries](scheduling.md#retries) apply;
 5. exits with code 0.
 
-A `sequential` run still executing when the grace period ends is interrupted by a `KeyboardInterrupt` raised in the handler. A `thread` run cannot be stopped: it is recorded as `interrupted`, and ends when the process exits.
+A `sequential` run executes in the worker's main thread, which cannot stop it: one in progress when the signal arrives finishes first, however long it takes, and the shutdown goes on from there. A `thread` run cannot be stopped either: one still executing when the grace period ends is recorded as `interrupted`, and ends when the process exits.
 
-**Give the worker more than `SHUTDOWN_GRACE + KILL_GRACE` seconds to stop** before your process manager kills it: more than 40 seconds with the defaults. A worker killed earlier cannot record its runs as `interrupted`. They stay `running` until another scheduler process finds them abandoned, `WORKER_TIMEOUT` seconds after the worker's last heartbeat.
+**Give the worker more than `SHUTDOWN_GRACE + KILL_GRACE` seconds to stop** before your process manager kills it: more than 40 seconds with the defaults, plus the duration of your longest `sequential` run if you use that executor. A worker killed earlier cannot record its runs as `interrupted`. They stay `running` until another scheduler process finds them abandoned, `WORKER_TIMEOUT` seconds after the worker's last heartbeat.
 
 ## Worker liveness
 

@@ -25,7 +25,6 @@ Run Python functions on a schedule in Django. Schedules are cron expressions or 
 - Python 3.10 or later and Django 4.2 or later.
 - PostgreSQL or SQLite. MySQL and MariaDB are expected to work but are not tested ([Databases](docs/deployment.md#databases)).
 - `USE_TZ = True`, the default for new projects.
-- The `cron_worker` command needs a POSIX system such as Linux or macOS.
 
 ## Installation
 
