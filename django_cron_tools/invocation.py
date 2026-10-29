@@ -31,7 +31,7 @@ def check_kwargs(handler, kwargs):
     signature, then pass the handler's ``validate_kwargs`` hook, if it has one.
     """
     try:
-        _kwargs_signature(handler).bind(**kwargs)
+        kwargs_signature(handler).bind(**kwargs)
     except TypeError as exc:
         raise InvalidKwargs(
             _("The kwargs do not match the handler: %(error)s."),
@@ -54,7 +54,7 @@ def _error_list(exc):
     return exc.error_list
 
 
-def _kwargs_signature(handler):
+def kwargs_signature(handler):
     """The signature that the kwargs bind to, without the ``context`` parameter.
 
     That is the function's signature, or that of the class's ``__call__``
