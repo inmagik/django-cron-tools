@@ -30,7 +30,8 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    # Sequential runs execute in the test's thread, so they see its transaction.
+    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}):
         yield
 
 
@@ -239,7 +240,7 @@ def test_successful_manual_run_leaves_a_pending_retry_alone():
 @pytest.fixture
 def unfinished_runs(monkeypatch):
     """Claimed runs stay running, as if their worker died before finishing them."""
-    monkeypatch.setattr("django_cron_tools.scheduler.execute_run", lambda run: None)
+    monkeypatch.setattr("django_cron_tools.executors.execute_run", lambda run: None)
 
 
 @pytest.mark.usefixtures("unfinished_runs")

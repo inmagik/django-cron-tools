@@ -21,7 +21,8 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    # Sequential runs execute in the test's thread, so they see its transaction.
+    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}):
         yield
 
 

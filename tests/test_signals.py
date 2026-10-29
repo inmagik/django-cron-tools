@@ -27,7 +27,8 @@ pytestmark = [
 
 @pytest.fixture
 def handlers():
-    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS}):
+    # Sequential runs execute in the test's thread, so they see its transaction.
+    with override_settings(CRON_TOOLS={"HANDLERS": HANDLERS, "EXECUTOR": "sequential"}):
         yield
 
 
@@ -132,7 +133,7 @@ def test_unregistered_job_type_sends_only_failed_with_handler_not_registered(
 ):
     job = create_job("echo")
 
-    with override_settings(CRON_TOOLS={"HANDLERS": {}}):
+    with override_settings(CRON_TOOLS={"HANDLERS": {}, "EXECUTOR": "sequential"}):
         run = run_job()
 
     [failed] = received
