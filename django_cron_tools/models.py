@@ -316,6 +316,11 @@ class JobRun(models.Model):
     trigger = models.CharField(_("trigger"), max_length=20, choices=Trigger.choices)
     attempt = models.PositiveSmallIntegerField(_("attempt"), default=1)
     scheduled_for = models.DateTimeField(_("scheduled for"), null=True, blank=True)
+    # The job's next_run_at as the claim of this run left it. A failed run is
+    # retried only if the job still holds this value (SPEC §6.6).
+    next_run_at_after_claim = models.DateTimeField(
+        _("next run at after claim"), null=True, blank=True, editable=False
+    )
     created_at = models.DateTimeField(_("created at"), auto_now_add=True)
     started_at = models.DateTimeField(_("started at"), null=True, blank=True)
     finished_at = models.DateTimeField(_("finished at"), null=True, blank=True)

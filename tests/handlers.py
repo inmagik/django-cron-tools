@@ -104,3 +104,19 @@ class Window:
     def validate_kwargs(kwargs):
         if kwargs.get("end", 0) <= kwargs["start"]:
             raise ValidationError({"end": "end must be after start"})
+
+
+def fail_first_attempt(context):
+    if context.attempt == 1:
+        raise ValueError("first attempt")
+
+
+def edit_job_then_fail(context, **changes):
+    """Save ``changes`` to the run's job, as a user would during the run, then fail."""
+    from django_cron_tools.models import Job
+
+    job = Job.objects.get(pk=context.job.pk)
+    for field, value in changes.items():
+        setattr(job, field, value)
+    job.save()
+    raise ValueError("job edited")

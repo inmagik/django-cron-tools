@@ -105,8 +105,12 @@ def _claim(job, worker, now):
             job=job,
             job_type=job.job_type,
             kwargs=job.kwargs,
-            trigger=JobRun.Trigger.SCHEDULE,
+            trigger=(
+                JobRun.Trigger.RETRY if job.retry_count > 0 else JobRun.Trigger.SCHEDULE
+            ),
+            attempt=job.retry_count + 1,
             scheduled_for=job.next_run_at,
+            next_run_at_after_claim=new_next_run_at,
             worker=worker,
             **_start_or_skip(job),
         )
