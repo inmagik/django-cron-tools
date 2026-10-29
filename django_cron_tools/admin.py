@@ -56,11 +56,11 @@ def job_type_choices(stored=()):
     ]
 
 
-def run_duration(run):
-    """How long ``run`` took, as ``H:MM:SS.s``, or None until it has finished."""
-    if run.started_at is None or run.finished_at is None:
+def format_duration(duration):
+    """``duration``, a timedelta, as ``H:MM:SS.s``; None for None."""
+    if duration is None:
         return None
-    tenths = round((run.finished_at - run.started_at).total_seconds() * 10)
+    tenths = round(duration.total_seconds() * 10)
     seconds, tenth = divmod(tenths, 10)
     minutes, second = divmod(seconds, 60)
     hours, minute = divmod(minutes, 60)
@@ -216,7 +216,7 @@ class JobRunInline(admin.TabularInline):
 
     @admin.display(description=_("duration"))
     def duration(self, run):
-        return run_duration(run)
+        return format_duration(run.duration)
 
 
 @admin.register(Job)
@@ -456,7 +456,7 @@ class JobRunAdmin(admin.ModelAdmin):
 
     @admin.display(description=_("duration"))
     def duration(self, run):
-        return run_duration(run)
+        return format_duration(run.duration)
 
     @admin.display(description=_("traceback"))
     def formatted_traceback(self, run):

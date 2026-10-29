@@ -205,9 +205,7 @@ def _start_or_skip(job):
     """
     in_progress = None
     if job is not None and not job.allow_overlap:
-        in_progress = (
-            job.runs.filter(status=JobRun.Status.RUNNING).order_by("created_at").first()
-        )
+        in_progress = job.run_in_progress()
     if in_progress is None:
         return {"status": JobRun.Status.RUNNING}
     return {

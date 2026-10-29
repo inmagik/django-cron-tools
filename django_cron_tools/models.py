@@ -265,6 +265,14 @@ class Job(models.Model):
             self, status=JobRun.Status.PENDING, trigger=JobRun.Trigger.MANUAL
         )
 
+    def run_in_progress(self):
+        """The oldest of the job's runs that are running, or None."""
+        return (
+            self.runs.filter(status=JobRun.Status.RUNNING)
+            .order_by("created_at")
+            .first()
+        )
+
 
 def _seen_alive_since(now=None):
     """The oldest ``last_seen_at`` of a worker alive at ``now`` (SPEC §4.3)."""
@@ -400,3 +408,10 @@ class JobRun(models.Model):
             "id": self.pk,
             "job_type": self.job_type,
         }
+
+    @property
+    def duration(self):
+        """How long the run took, as a timedelta, or None until it has finished."""
+        if self.started_at is None or self.finished_at is None:
+            return None
+        return self.finished_at - self.started_at
