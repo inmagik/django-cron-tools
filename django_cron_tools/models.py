@@ -12,8 +12,8 @@ from django.utils.translation import gettext_lazy as _
 
 from . import cron, registry
 from .conf import cron_settings
-from .exceptions import HandlerNotRegistered, InvalidKwargs
-from .invocation import check_kwargs
+from .exceptions import HandlerNotRegistered
+from .invocation import validate_job_type_and_kwargs
 
 # CheckConstraint's `check` argument was renamed to `condition` in Django 5.1.
 _CHECK_CONSTRAINT_CONDITION = "condition" if django.VERSION >= (5, 1) else "check"
@@ -47,68 +47,6 @@ class JobManager(models.Manager):
             kwargs={} if kwargs is None else kwargs,
             **fields,
         )
-
-
-def validate_job_type_and_kwargs(job_type, kwargs):
-    """Check that ``kwargs`` can be passed to the handler of ``job_type``.
-
-    These are checks 3 to 6 of SPEC §5.4, in order, which saving a job and
-    ``cron_run`` share. The first check that fails raises ValidationError,
-    under ``job_type`` or ``kwargs``. The handler is imported.
-    """
-    handler = _clean_handler(job_type)
-    if not isinstance(kwargs, dict):
-        raise ValidationError(
-            {
-                "kwargs": ValidationError(
-                    _("The kwargs must be a JSON object."), code="not_a_dict"
-                )
-            }
-        )
-    if "context" in kwargs:
-        raise ValidationError(
-            {
-                "kwargs": ValidationError(
-                    _("'context' is reserved and cannot be a key of the kwargs."),
-                    code="reserved_key",
-                )
-            }
-        )
-    try:
-        check_kwargs(handler, kwargs)
-    except InvalidKwargs as exc:
-        raise ValidationError({"kwargs": exc}) from exc
-
-
-def _clean_handler(job_type):
-    """Return the handler of ``job_type``, or raise ValidationError on ``job_type``."""
-    try:
-        entry = registry.get_entry(job_type)
-    except HandlerNotRegistered:
-        raise ValidationError(
-            {
-                "job_type": ValidationError(
-                    _("%(job_type)r is not a registered job type."),
-                    code="not_registered",
-                    params={"job_type": job_type},
-                )
-            }
-        ) from None
-    try:
-        return entry.load()
-    except Exception as exc:  # importing runs arbitrary module code
-        raise ValidationError(
-            {
-                "job_type": ValidationError(
-                    _("The handler %(path)r cannot be imported: %(error)s."),
-                    code="not_importable",
-                    params={
-                        "path": entry.path,
-                        "error": f"{type(exc).__name__}: {exc}",
-                    },
-                )
-            }
-        ) from exc
 
 
 class Job(models.Model):

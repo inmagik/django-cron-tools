@@ -24,8 +24,8 @@ from django.utils.translation import gettext_lazy as _
 from . import cron, registry
 from .conf import cron_settings
 from .exceptions import HandlerNotRegistered
-from .invocation import kwargs_signature
-from .models import Job, JobRun, Worker, _clean_handler
+from .invocation import clean_handler, kwargs_signature
+from .models import Job, JobRun, Worker
 
 # How many occurrences the change form of a recurring job shows (SPEC §11.1).
 UPCOMING_RUNS = 5
@@ -314,7 +314,7 @@ class JobAdmin(admin.ModelAdmin):
         if not job.job_type:
             return None
         try:
-            handler = _clean_handler(job.job_type)
+            handler = clean_handler(job.job_type)
         except ValidationError as exc:
             return " ".join(exc.messages)
         path = registry.get_entry(job.job_type).path

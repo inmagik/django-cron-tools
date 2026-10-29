@@ -7,8 +7,9 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils.translation import gettext
 
 from django_cron_tools.execution import execute_run
+from django_cron_tools.invocation import validate_job_type_and_kwargs
 from django_cron_tools.liveness import running_worker
-from django_cron_tools.models import Job, JobRun, validate_job_type_and_kwargs
+from django_cron_tools.models import Job, JobRun
 from django_cron_tools.scheduler import start_manual_run
 
 
