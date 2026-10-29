@@ -1,3 +1,4 @@
+import threading
 from datetime import datetime, timezone
 
 from django.core.exceptions import ValidationError
@@ -104,3 +105,13 @@ class Window:
     def validate_kwargs(kwargs):
         if kwargs.get("end", 0) <= kwargs["start"]:
             raise ValidationError({"end": "end must be after start"})
+
+
+# Set by tests to let wait_for_release() return.
+release = threading.Event()
+
+
+def wait_for_release():
+    """Keep the run in progress until a test sets ``release``."""
+    if not release.wait(timeout=30):
+        raise TimeoutError("The test did not set release.")
