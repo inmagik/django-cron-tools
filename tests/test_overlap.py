@@ -5,6 +5,7 @@ import pytest
 import time_machine
 from django.test import override_settings
 
+from django_cron_tools import signals
 from django_cron_tools.models import Job, JobRun, Worker
 from django_cron_tools.scheduler import run_due_jobs
 
@@ -110,6 +111,36 @@ def test_skipped_run_is_logged_as_a_warning(caplog):
     assert record.job_id == job.pk
     assert record.job_type == "echo"
     assert record.run_id == run.pk
+
+
+@pytest.fixture
+def signals_sent():
+    sent = []
+
+    def receiver(signal, sender, **kwargs):
+        sent.append(signal)
+
+    all_signals = (signals.job_started, signals.job_succeeded, signals.job_failed)
+    for signal in all_signals:
+        signal.connect(receiver)
+    yield sent
+    for signal in all_signals:
+        signal.disconnect(receiver)
+
+
+def test_skipped_runs_send_no_signal(signals_sent):
+    job = create_job(at(9, 0, 30), job_type="echo", cron_expression="0 * * * *")
+    run_in_progress(job, since=at(10, 25))
+    with time_machine.travel(at(10, 30), tick=False):
+        job.run_now()
+
+    runs = pass_at(at(11, 0, 10))
+
+    assert [(run.trigger, run.status) for run in runs] == [
+        (JobRun.Trigger.MANUAL, JobRun.Status.SKIPPED),
+        (JobRun.Trigger.SCHEDULE, JobRun.Status.SKIPPED),
+    ]
+    assert signals_sent == []
 
 
 def test_job_that_allows_overlap_runs_while_another_of_its_runs_is_in_progress():

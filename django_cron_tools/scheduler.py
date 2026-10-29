@@ -8,6 +8,7 @@ from django.utils.translation import gettext
 
 from . import cron
 from .conf import cron_settings
+from .context import log_extra
 from .execution import execute_run
 from .models import Job, JobRun, Worker
 
@@ -141,5 +142,5 @@ def _warn_if_skipped(run):
             run.pk,
             run.job_id,
             run.error,
-            extra={"job_id": run.job_id, "job_type": run.job_type, "run_id": run.pk},
+            extra=log_extra(run),
         )
