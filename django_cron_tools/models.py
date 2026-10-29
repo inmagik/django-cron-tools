@@ -337,6 +337,12 @@ class Worker(models.Model):
         verbose_name = _("worker")
         verbose_name_plural = _("workers")
 
+    def __str__(self):
+        return gettext("%(hostname)s (PID %(pid)s)") % {
+            "hostname": self.hostname,
+            "pid": self.pid,
+        }
+
     @property
     def is_alive(self):
         """Not stopped, and seen within WORKER_TIMEOUT (SPEC §4.3)."""
@@ -410,3 +416,9 @@ class JobRun(models.Model):
             models.Index(fields=["job", "-created_at"], name="django_cron_run_job_idx"),
             models.Index(fields=["finished_at"], name="django_cron_run_finished_idx"),
         ]
+
+    def __str__(self):
+        return gettext("Run %(id)s (%(job_type)s)") % {
+            "id": self.pk,
+            "job_type": self.job_type,
+        }

@@ -126,7 +126,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 CRON_TOOLS = {
     "HANDLERS": {
-        "hello_world": "demo_project.handlers.hello_world",
-        "count_100_seconds": "demo_project.handlers.count_100_seconds",
+        "hello_world": {
+            "handler": "demo_project.handlers.hello_world",
+            "label": "Say hello",
+        },
+        "count_100_seconds": {
+            "handler": "demo_project.handlers.count_100_seconds",
+            "label": "Count for 100 seconds",
+        },
     },
 }
