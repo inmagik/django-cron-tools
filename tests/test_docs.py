@@ -60,11 +60,22 @@ _LINK = re.compile(r"\]\((?!https?://)([^)#\s]*)(?:#([^)\s]+))?\)")
 
 def test_site_navigation_lists_every_page_once():
     # zensical build --strict lets a page out of the navigation, and takes an
-    # entry that names no page for a link. tomllib needs Python 3.11.
-    config = (ROOT / "zensical.toml").read_text()
-    nav = config.split("\nnav = [\n")[1].split("\n]\n")[0]
-    pages = [f"docs/{page}" for page in re.findall(r'"([\w/-]+\.md)"', nav)]
+    # entry that names no page for a link.
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11
+    config = tomllib.loads((ROOT / "zensical.toml").read_text())
+    pages = [f"docs/{page}" for page in _nav_pages(config["project"]["nav"])]
     assert sorted(pages) == sorted(site_pages())
+
+
+def _nav_pages(nav):
+    """The pages that ``nav``, a list of Zensical's navigation items, lists."""
+    for item in nav:
+        if isinstance(item, dict):  # { "Title" = page } or { "Section" = [items] }
+            [item] = item.values()
+        if isinstance(item, list):
+            yield from _nav_pages(item)
+        else:
+            yield item
 
 
 _FENCE_LINE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})", re.MULTILINE)
@@ -85,8 +96,7 @@ def test_every_code_fence_opens_or_closes_a_block():
 
 def test_links_lead_to_pages_and_headings():
     for page in user_pages():
-        for target, anchor in _LINK.findall(_prose(ROOT / page)):
-            path = (ROOT / page).parent / target if target else ROOT / page
+        for target, path, anchor in _links(page):
             assert path.exists(), f"{page}: no {target}"
             if anchor:
                 assert anchor in _anchors(path), f"{page}: no #{anchor} in {target}"
@@ -96,10 +106,19 @@ def test_site_pages_link_only_to_site_pages():
     # The site is built from its pages alone: a link to any other file breaks there.
     pages = {(ROOT / page).resolve() for page in site_pages()}
     for page in site_pages():
-        for target, _ in _LINK.findall(_prose(ROOT / page)):
-            if target:
-                path = ((ROOT / page).parent / target).resolve()
-                assert path in pages, f"{page}: {target} is not a page of the site"
+        for target, path, _ in _links(page):
+            assert path in pages, f"{page}: {target} is not a page of the site"
+
+
+def _links(page):
+    """The relative links of ``page``, as (target, path, anchor) triples.
+
+    The path is the target resolved against the page's directory, or the page
+    itself for a link to one of its own headings.
+    """
+    for target, anchor in _LINK.findall(_prose(ROOT / page)):
+        path = (ROOT / page).parent / target if target else ROOT / page
+        yield target, path.resolve(), anchor
 
 
 def _prose(path):
@@ -108,7 +127,15 @@ def _prose(path):
 
 
 def _anchors(path):
-    """The anchors that GitHub gives to the headings of ``path``."""
+    """The anchors of the headings of ``path``, as links to them must write them.
+
+    GitHub renders the pages in the repository, and Zensical on the site, each
+    with its own rule for anchors. This is GitHub's; ``zensical build --strict``
+    checks Zensical's. The two agree on headings of words, spaces, backticks and
+    punctuation next to a word, which a heading that pages link to must keep to.
+    They differ on ` — `, ` - `, ` › `, ` & `, accents, ``_emphasis_`` and a
+    heading that repeats another.
+    """
     headings = re.findall(r"^#+ (.+)$", _prose(path), flags=re.MULTILINE)
     return {
         re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
@@ -353,7 +380,7 @@ def save(path, **fields):
 
 
 job = Job.objects.get()
-gone = Job.objects.schedule(
+unregistered_job = Job.objects.schedule(
     "prune_admin_log",
     cron="0 4 * * *",
     kwargs={"days": 1},
@@ -361,8 +388,12 @@ gone = Job.objects.schedule(
     enabled=False,
     tag="old",
 )
-Job.objects.filter(pk=gone.pk).update(job_type="backup")
-responses = [act("run_now", job), act("disable", job), act("enable", job, gone)]
+Job.objects.filter(pk=unregistered_job.pk).update(job_type="backup")
+responses = [
+    act("run_now", job),
+    act("disable", job),
+    act("enable", job, unregistered_job),
+]
 Worker.objects.schedulers().update(stopped_at=None, last_seen_at=timezone.now())
 responses.append(act("run_now", job))
 # Each problem that saving a job reports.
@@ -370,7 +401,7 @@ responses += [
     save(f"{jobs}add/", cron_expression=""),
     save(f"{jobs}add/", cron_expression="daily"),
     save(f"{jobs}add/", kwargs='{"day": 90}'),
-    save(f"{jobs}{gone.pk}/change/", job_type="backup"),
+    save(f"{jobs}{unregistered_job.pk}/change/", job_type="backup"),
 ]
 run = JobRun.objects.latest("pk")
 for path in [
