@@ -1,6 +1,6 @@
 # Monitoring and debugging
 
-Every run is recorded as a `JobRun`, every scheduler process as a `Worker`, and both are visible in the Django admin. This page covers the admin, the `cron_health` and `cron_run` commands, signals, logging, Sentry and how long the history is kept.
+Every run is recorded as a `JobRun`, every worker (a running `cron_worker`, `cron_tick` or `cron_run`) as a `Worker`, and both are visible in the Django admin. This page covers the admin, the `cron_health` and `cron_run` commands, signals, logging, Sentry and how long the history is kept.
 
 The examples on this page build on the [quickstart](../README.md#quickstart).
 
@@ -18,25 +18,25 @@ A job's page has a select of the registered job types, sorted by label, and its 
 
 **Job runs** is read-only. It lists the runs with their job, status, trigger, attempt, occurrence, start, duration and failure reason, filtered by status, trigger, job type and failure reason, and by creation date. A run's page shows its result, error and traceback.
 
-**Workers** is read-only. It lists the scheduler processes, `cron_worker` and `cron_tick`, and the `cron_run` processes, with their host, PID, executor, whether they are schedulers, start, last heartbeat and stop, and whether they are alive: not stopped, and seen within `WORKER_TIMEOUT`.
+**Workers** is read-only. It lists the workers: the schedulers, `cron_worker` and `cron_tick`, and the `cron_run` processes, with their host, PID, executor, whether they are schedulers, start, last heartbeat and stop, and whether they are alive: not stopped, and seen within `WORKER_TIMEOUT`.
 
 The classes are `JobAdmin`, `JobRunAdmin` and `WorkerAdmin`, in `django_cron_tools.admin`. Subclass them to change them, for instance to show a model of yours on the job's page ([Recipes](recipes.md#relating-your-models-to-jobs)).
 
 ## Checking the scheduler: `cron_health`
 
-`python manage.py cron_health` exits with 0 if some scheduler process, `cron_worker` or `cron_tick`, sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no worker was seen, it prints why:
+`python manage.py cron_health` exits with 0 if some scheduler, `cron_worker` or `cron_tick`, sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no scheduler was seen, it prints why:
 
 ```console
 $ python manage.py cron_health
-No worker seen in the last 120 seconds. The last one seen, on ..., was seen at ... (UTC).
+No scheduler seen in the last 120 seconds. The last one seen, on ..., was seen at ... (UTC).
 $ echo $?
 1
 ```
 
 - `--max-age SECONDS` sets another limit. With `cron_tick`, use one longer than the interval between ticks plus your longest run ([System cron](deployment.md#system-cron)).
-- A worker that has stopped still counts if it was seen recently enough, which is what makes the check work with `cron_tick`.
-- `cron_run` registers a worker while it runs, so that its run is not taken for abandoned, but that worker does not count: it schedules nothing.
-- It checks the scheduler as a whole: whether *any* worker is alive, not a given one.
+- A scheduler that has stopped still counts if it was seen recently enough, which is what makes the check work with `cron_tick`.
+- `cron_run` registers itself as a worker while it runs, so that its run is not taken for abandoned, but it does not count: it is not a scheduler.
+- It checks the schedulers as a whole: whether *any* scheduler is alive, not a given one.
 
 ## Running a handler by hand: `cron_run`
 
@@ -88,7 +88,7 @@ The failed run also logged an error, which shows above the run's report: Python 
 
 The exceptions for failures that the library detects are `HandlerNotRegistered` (`not_registered`), `InvalidKwargs` (`invalid_kwargs`), `RunTimeout` (`timeout`), `RunInterrupted` (`interrupted`), `RunAbandoned` (`abandoned`) and `ChildProcessFailed` (`exception`, when the child of a `process` run exits without recording an outcome).
 
-Signals are sent in the process that records the outcome. With the `process` executor, that is the child process, except for timeouts and crashes, which the scheduler records. Abandoned and interrupted runs are recorded by the scheduler process that finds them.
+Signals are sent in the process that records the outcome. With the `process` executor, that is the child process, except for timeouts and crashes, which the scheduler records. Abandoned and interrupted runs are recorded by the scheduler that finds them.
 
 For example, to email your `ADMINS` about every failure, connect a receiver when your app is ready:
 

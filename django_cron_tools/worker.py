@@ -40,7 +40,7 @@ def run_worker():
 
 
 class WorkerLoop:
-    """The main loop of a worker, which polls for work (SPEC §7.1)."""
+    """The main loop of ``cron_worker``, which polls for work (SPEC §7.1)."""
 
     def __init__(self, worker, pool):
         self.worker = worker

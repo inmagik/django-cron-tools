@@ -256,7 +256,7 @@ class Job(models.Model):
         return self.is_one_shot and self.next_run_at is None
 
     def run_now(self):
-        """Ask a worker to run this job now; return the pending run (SPEC §6.8).
+        """Ask a scheduler to run this job now; return the pending run (SPEC §6.8).
 
         The handler never runs in the calling process. The schedule is left
         alone, so this works on disabled and concluded jobs too.

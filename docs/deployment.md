@@ -1,6 +1,6 @@
 # Running the scheduler
 
-Jobs run only while a scheduler process is running. There are two:
+Jobs run only while a scheduler is running. There are two:
 
 - **`cron_worker`**, a long-running process, which looks for work every `POLL_INTERVAL` seconds.
 - **`cron_tick`**, which does a single pass and exits, for system cron or a Kubernetes CronJob.
@@ -49,23 +49,23 @@ CRON_TOOLS = {
 }
 ```
 
-A worker holds up to `MAX_WORKERS + 2` database connections: one for claiming, one for its heartbeat, and one for each run executing in its threads. With the `process` executor, each child process opens its own as well.
+A scheduler holds up to `MAX_WORKERS + 2` database connections: one for claiming, one for its heartbeat, and one for each run executing in its threads. With the `process` executor, each child process opens its own as well.
 
 ## Executors
 
 Each run executes with the executor of its handler entry, or with `CRON_TOOLS["EXECUTOR"]` ([Executors and timeouts](handlers.md#executors-and-timeouts)):
 
-- `sequential` runs execute in the worker's main thread, one at a time.
+- `sequential` runs execute in the scheduler's main thread, one at a time.
 - `thread` runs, the default, execute in a pool of `MAX_WORKERS` threads.
 - `process` runs execute in child processes, and can be stopped at a timeout.
 
-A worker executes at most `MAX_WORKERS` runs at a time, whatever their executors.
+A scheduler executes at most `MAX_WORKERS` runs at a time, whatever their executors.
 
 ### The process executor
 
-For a `process` run, the worker starts `PROCESS_COMMAND` followed by `--run <run id>`. The child inherits the worker's environment, working directory, standard output and standard error. It has a session of its own, so a Ctrl-C in a terminal reaches only the worker, which then stops its children itself.
+For a `process` run, the scheduler starts `PROCESS_COMMAND` followed by `--run <run id>`. The child inherits the scheduler's environment, working directory, standard output and standard error. It has a session of its own, so a Ctrl-C in a terminal reaches only the scheduler, which then stops its children itself.
 
-The default command, `python -m django cron_run`, finds your settings through `DJANGO_SETTINGS_MODULE`, which `manage.py` sets, and imports them from the working directory. That works when the worker is started from your project's directory. Otherwise, start the children through `manage.py` too:
+The default command, `python -m django cron_run`, finds your settings through `DJANGO_SETTINGS_MODULE`, which `manage.py` sets, and imports them from the working directory. That works when the scheduler is started from your project's directory. Otherwise, start the children through `manage.py` too:
 
 ```python
 # settings.py
@@ -93,17 +93,17 @@ On SIGTERM or SIGINT, `cron_worker`:
 4. fails the runs that are still in progress, with reason `interrupted`; the job's [retries](scheduling.md#retries) apply;
 5. exits with code 0.
 
-A `sequential` run executes in the worker's main thread, which cannot stop it: one in progress when the signal arrives finishes first, however long it takes, and the shutdown goes on from there. A `thread` run cannot be stopped either: one still executing when the grace period ends is recorded as `interrupted`, and ends when the process exits.
+A `sequential` run executes in the main thread of `cron_worker`, which cannot stop it: one in progress when the signal arrives finishes first, however long it takes, and the shutdown goes on from there. A `thread` run cannot be stopped either: one still executing when the grace period ends is recorded as `interrupted`, and ends when the process exits.
 
-**Give the worker more than `SHUTDOWN_GRACE + KILL_GRACE` seconds to stop** before your process manager kills it: more than 40 seconds with the defaults, plus the duration of your longest `sequential` run if you use that executor. A worker killed earlier cannot record its runs as `interrupted`. They stay `running` until another scheduler process finds them abandoned, `WORKER_TIMEOUT` seconds after the worker's last heartbeat.
+**Give `cron_worker` more than `SHUTDOWN_GRACE + KILL_GRACE` seconds to stop** before your process manager kills it: more than 40 seconds with the defaults, plus the duration of your longest `sequential` run if you use that executor. A `cron_worker` killed earlier cannot record its runs as `interrupted`. They stay `running` until another scheduler finds them abandoned, `WORKER_TIMEOUT` seconds after the last heartbeat of the killed one.
 
 ## Worker liveness
 
-Each scheduler process records a heartbeat in its worker row every `HEARTBEAT_INTERVAL` seconds (15), from a thread of its own, so that long runs do not delay it. A worker that has not sent one for `WORKER_TIMEOUT` seconds (120) is considered dead. Every pass of every scheduler process looks for runs in progress whose worker is dead or stopped, and fails them with reason `abandoned`. The job's retries apply.
+Each worker records a heartbeat in its row every `HEARTBEAT_INTERVAL` seconds (15), from a thread of its own, so that long runs do not delay it. A worker that has not sent one for `WORKER_TIMEOUT` seconds (120) is considered dead. Every pass of every scheduler looks for runs in progress whose worker is dead or stopped, and fails them with reason `abandoned`. The job's retries apply.
 
-Liveness compares timestamps written by different hosts, so keep their clocks synchronised. If a worker cannot reach the database for longer than `WORKER_TIMEOUT`, other workers may take its runs for abandoned. When such a run then ends, the first outcome recorded stands, and the later one is dropped with a warning in the logs.
+Liveness compares timestamps written by different hosts, so keep their clocks synchronised. If a worker cannot reach the database for longer than `WORKER_TIMEOUT`, schedulers may take its runs for abandoned. When such a run then ends, the first outcome recorded stands, and the later one is dropped with a warning in the logs.
 
-`cron_health` tells whether some scheduler process has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
+`cron_health` tells whether some scheduler has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
 
 ## docker-compose
 
@@ -124,7 +124,7 @@ services:
 ```
 
 - `docker compose stop` sends SIGTERM, then SIGKILL after `stop_grace_period`, which must exceed `SHUTDOWN_GRACE + KILL_GRACE` ([Shutdown](#shutdown)). Docker's default is 10 seconds.
-- SIGTERM must reach the worker. If your image's entrypoint is a shell script, it must start the command with `exec "$@"`.
+- SIGTERM must reach `cron_worker`. If your image's entrypoint is a shell script, it must start the command with `exec "$@"`.
 - More than one scheduler container is safe.
 
 ## Kubernetes
@@ -164,7 +164,7 @@ spec:
 
 - More than one replica is safe, and keeps jobs running while a pod restarts.
 - `terminationGracePeriodSeconds` must exceed `SHUTDOWN_GRACE + KILL_GRACE` ([Shutdown](#shutdown)). Kubernetes' default is 30 seconds.
-- `cron_health` succeeds if *any* scheduler process sent a heartbeat recently, not necessarily the one in this pod: it checks the scheduler as a whole.
+- `cron_health` succeeds if *any* scheduler sent a heartbeat recently, not necessarily the one in this pod: it checks the schedulers as a whole.
 
 The alternative is a CronJob that runs `cron_tick` every minute. Allow concurrent jobs: overlapping ticks are safe.
 
@@ -201,7 +201,7 @@ DJANGO_SETTINGS_MODULE=myproject.settings
 
 Cron starts commands with an almost empty environment. Set the variables your settings need at the top of the crontab, as above, or in a wrapper script that loads them. Prefer `cron_worker`, under systemd or another process manager, where you can.
 
-To monitor a scheduler made of ticks, give `cron_health` a maximum age longer than the interval between ticks, plus your longest run:
+To monitor `cron_tick`, give `cron_health` a maximum age longer than the interval between ticks, plus your longest run:
 
 ```console
 $ python manage.py cron_health --max-age 180

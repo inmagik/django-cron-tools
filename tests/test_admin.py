@@ -275,7 +275,7 @@ def test_run_now_action_requests_a_manual_run_of_each_selected_job(admin_client,
     assert messages_of(response) == [("success", "Requested 2 runs.")]
 
 
-def test_run_now_action_warns_when_no_worker_is_alive(admin_client, now):
+def test_run_now_action_warns_when_no_scheduler_is_alive(admin_client, now):
     create_worker(last_seen_at=NOW, stopped_at=NOW)
     job = Job.objects.schedule("echo", cron="0 * * * *")
 
@@ -283,7 +283,7 @@ def test_run_now_action_warns_when_no_worker_is_alive(admin_client, now):
 
     assert job.runs.count() == 1
     assert messages_of(response) == [
-        ("warning", "Requested 1 run, but no worker is alive to execute it.")
+        ("warning", "Requested 1 run, but no scheduler is alive to execute it.")
     ]
 
 
@@ -295,7 +295,7 @@ def test_run_now_action_does_not_count_the_worker_of_cron_run(admin_client, now)
     response = run_action(admin_client, "run_now", job)
 
     assert messages_of(response) == [
-        ("warning", "Requested 1 run, but no worker is alive to execute it.")
+        ("warning", "Requested 1 run, but no scheduler is alive to execute it.")
     ]
 
 

@@ -5,9 +5,9 @@ Run Python functions on a schedule in Django. Schedules are cron expressions or 
 ## What it is
 
 - **Schedules in the database.** A recurring job has a cron expression; a one-shot job has a date and time. Saving a job checks that its function exists and accepts its arguments.
-- **Correct timing.** Cron expressions are evaluated in your time zone, across daylight-saving changes. Occurrences missed while the scheduler was down run once when it comes back.
-- **Safe with several schedulers.** Each occurrence runs once, even with several scheduler processes on several hosts. A job does not overlap with itself unless you allow it.
-- **A record of every run**, with its status, timing, result and traceback, kept for 30 days by default. A command reports whether the scheduler is alive, for health checks.
+- **Correct timing.** Cron expressions are evaluated in your time zone, across daylight-saving changes. Occurrences missed while no scheduler was running run once when one starts again.
+- **Safe with several schedulers.** Each occurrence runs once, even with several schedulers on several hosts. A job does not overlap with itself unless you allow it.
+- **A record of every run**, with its status, timing, result and traceback, kept for 30 days by default. A command reports whether a scheduler is alive, for health checks.
 - **Your choice of execution:** in sequence, in threads, or in subprocesses with hard timeouts.
 - **Retries** with a fixed delay, **manual runs** from the admin or from Python, **signals**, **logging** and optional **Sentry** integration.
 
@@ -105,7 +105,7 @@ This job runs every day at 03:00 in your `TIME_ZONE`. Saving it raises a `Valida
 $ python manage.py cron_worker
 ```
 
-The worker checks for due jobs every 10 seconds and runs them, in threads by default. Stop it with Ctrl-C or SIGTERM: it lets runs in progress finish first, for up to 30 seconds. You can run several workers, on one host or on several; each occurrence still runs once. See [Running the scheduler](docs/deployment.md) for production setups with docker-compose, Kubernetes or system cron.
+`cron_worker` checks for due jobs every 10 seconds and runs them, in threads by default. Stop it with Ctrl-C or SIGTERM: it lets runs in progress finish first, for up to 30 seconds. You can run several schedulers, on one host or on several; each occurrence still runs once. See [Running the scheduler](docs/deployment.md) for production setups with docker-compose, Kubernetes or system cron.
 
 ### 5. Check what happens
 
@@ -119,7 +119,7 @@ Run 1 succeeded.
 }
 ```
 
-In the admin, *Cron tools › Job runs* lists every run with its status, result and traceback, and *Cron tools › Workers* lists the schedulers. To check from a script that a scheduler is alive, use `cron_health`. It exits with 0 if a scheduler process was seen in the last two minutes, and with 1 otherwise:
+In the admin, *Cron tools › Job runs* lists every run with its status, result and traceback, and *Cron tools › Workers* lists the workers, the `cron_worker`, `cron_tick` and `cron_run` processes. To check from a script that a scheduler is alive, use `cron_health`. It exits with 0 if a scheduler was seen in the last two minutes, and with 1 otherwise:
 
 ```console
 $ python manage.py cron_health

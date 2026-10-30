@@ -160,7 +160,7 @@ def _finish(run):
 
     Return whether the outcome was stored. It is stored only if the run is
     still running: two processes can find an outcome for the same run, such
-    as the run's own process and a worker that took the run for abandoned
+    as the run's own process and a scheduler that took the run for abandoned
     (SPEC §7.4), and the first one to store it wins. The loser reloads the
     stored outcome into ``run`` and logs a warning.
     """
