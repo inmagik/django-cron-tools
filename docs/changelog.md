@@ -13,7 +13,7 @@ The first release, 0.1.0, is in preparation.
 - Two schedulers: `cron_worker`, a long-running process, and `cron_tick`, a single pass for system cron or a Kubernetes CronJob. Each occurrence of a job runs once, however many schedulers run.
 - The `sequential`, `thread` and `process` executors. The `process` executor enforces timeouts.
 - Cron expressions evaluated in one time zone across daylight-saving changes, missed occurrences run once, retries with a fixed delay, and no overlap of a job with itself unless allowed.
-- Manual runs, from the admin's Run now action or `job.run_now()`, and `cron_run`, which runs a handler in the terminal.
+- Manual runs, from the admin's *Run now* action or `job.run_now()`, and `cron_run`, which runs a handler in the terminal.
 - A record of every run, with its status, trigger, result, error and traceback, and the deletion of old runs, concluded jobs and workers.
 - Heartbeats of the workers, the failure of the runs of dead workers as abandoned, and `cron_health`, for health checks.
 - The Django admin of jobs, runs and workers.
