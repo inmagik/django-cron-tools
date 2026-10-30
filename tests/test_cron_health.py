@@ -22,6 +22,7 @@ def create_scheduler(last_seen_at, stopped_at=None, hostname="host-a"):
         hostname=hostname,
         pid=4242,
         executor="thread",
+        is_scheduler=True,
         started_at=last_seen_at,
         last_seen_at=last_seen_at,
         stopped_at=stopped_at,
