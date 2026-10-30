@@ -2,7 +2,7 @@
 
 Every run is recorded as a `JobRun`, every worker (a running `cron_worker`, `cron_tick` or `cron_run`) as a `Worker`, and both are visible in the Django admin. This page covers the admin, the `cron_health` and `cron_run` commands, signals, logging, Sentry and how long the history is kept.
 
-The examples on this page build on the [quickstart](../README.md#quickstart).
+The examples on this page build on the [quickstart](quickstart.md).
 
 ## The admin
 

@@ -2,7 +2,7 @@
 
 A handler is the Python callable that does a job's work: a function, or a class whose instances are called. A job stores the handler's job type and the keyword arguments to call it with, so one handler can serve many jobs.
 
-The examples on this page build on the [quickstart](../README.md#quickstart).
+The examples on this page build on the [quickstart](quickstart.md).
 
 ## Registering handlers
 

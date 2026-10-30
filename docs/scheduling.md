@@ -2,7 +2,7 @@
 
 A job binds a job type and its kwargs to a schedule. A **recurring job** has a cron expression. A **one-shot job** has a `run_at` date and time. Jobs are rows of the `django_cron_tools.models.Job` model: create and edit them from Python, in the Django admin, or in [data migrations](recipes.md#creating-jobs-in-data-migrations).
 
-The examples on this page build on the [quickstart](../README.md#quickstart) and run in `python manage.py shell`.
+The examples on this page build on the [quickstart](quickstart.md) and run in `python manage.py shell`.
 
 ## Creating jobs
 

@@ -7,7 +7,7 @@ Jobs run only while a scheduler is running. There are two:
 
 Both run the same code, and can run side by side, in any number, on one host or on several: each occurrence of a job still runs once. Each process registers itself as a *worker*, which the admin lists under *Cron tools › Workers*.
 
-The examples on this page build on the [quickstart](../README.md#quickstart).
+The examples on this page build on the [quickstart](quickstart.md).
 
 ## `cron_worker` or `cron_tick`
 

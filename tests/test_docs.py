@@ -1,8 +1,9 @@
-"""The documentation's examples work, as written (README.md and docs/).
+"""The documentation's examples work, as written (docs/).
 
 Each page is followed in a project of its own, made with ``startproject``
-(tests/doc_project.py). The pages after the README build on its quickstart,
-so their projects are copies of the one in which the README was followed.
+(tests/doc_project.py). The installation page and the quickstart are followed
+in one project. The other pages build on the quickstart, so their projects are
+copies of that one. The README is not followed: its links are checked.
 """
 
 import re
@@ -24,10 +25,15 @@ from tests.doc_project import (
 )
 
 
-def user_pages():
-    """The pages of the user documentation: the README and docs/*.md, but the spec."""
+def site_pages():
+    """The pages of the documentation site: docs/*.md, but the spec."""
     docs = (ROOT / "docs").glob("*.md")
-    return {"README.md"} | {f"docs/{page.name}" for page in docs} - {"docs/SPEC.md"}
+    return {f"docs/{page.name}" for page in docs} - {"docs/SPEC.md"}
+
+
+def user_pages():
+    """The pages of the user documentation: the README and the site's pages."""
+    return {"README.md"} | site_pages()
 
 
 def test_every_page_is_followed():
@@ -39,7 +45,7 @@ def test_every_page_is_followed():
             r'follow\(\w+, (?:"(.+?)"|([A-Z_]+))\)', source
         )
     }
-    assert followed == user_pages()
+    assert followed == site_pages()
 
 
 _LINK = re.compile(r"\]\((?!https?://)([^)#\s]*)(?:#([^)\s]+))?\)")
@@ -52,6 +58,16 @@ def test_links_lead_to_pages_and_headings():
             assert path.exists(), f"{page}: no {target}"
             if anchor:
                 assert anchor in _anchors(path), f"{page}: no #{anchor} in {target}"
+
+
+def test_site_pages_link_only_to_site_pages():
+    # The site is built from its pages alone: a link to any other file breaks there.
+    pages = {(ROOT / page).resolve() for page in site_pages()}
+    for page in site_pages():
+        for target, _ in _LINK.findall(_prose(ROOT / page)):
+            if target:
+                path = ((ROOT / page).parent / target).resolve()
+                assert path in pages, f"{page}: {target} is not a page of the site"
 
 
 def _prose(path):
@@ -69,23 +85,25 @@ def _anchors(path):
 
 
 @pytest.fixture(scope="session")
-def readme_project(tmp_path_factory):
-    """A project in which the README has been followed."""
+def quickstart_project(tmp_path_factory):
+    """A project in which the installation page, then the quickstart, were followed."""
     bin_dir = tmp_path_factory.mktemp("bin")
     python_wrapper(bin_dir)
-    project = DocProject.create(tmp_path_factory.mktemp("readme") / "project", bin_dir)
-    follow(project, "README.md")
+    path = tmp_path_factory.mktemp("quickstart") / "project"
+    project = DocProject.create(path, bin_dir)
+    follow(project, "docs/installation.md")
+    follow(project, "docs/quickstart.md")
     return project
 
 
 @pytest.fixture
-def project(readme_project, tmp_path):
-    """A copy of the README's project, for a page that builds on it."""
-    return readme_project.copy(tmp_path / "project")
+def project(quickstart_project, tmp_path):
+    """A copy of the quickstart's project, for a page that builds on it."""
+    return quickstart_project.copy(tmp_path / "project")
 
 
-def test_readme_quickstart_schedules_and_runs_a_job(readme_project):
-    output = readme_project.shell(
+def test_quickstart_schedules_and_runs_a_job(quickstart_project):
+    output = quickstart_project.shell(
         "from django_cron_tools.models import Job, JobRun\n"
         "job = Job.objects.get()\n"
         "print(job.job_type, job.cron_expression, job.kwargs, job.next_run_at.time())\n"
@@ -144,7 +162,7 @@ def test_configuration_page(project):
 
 
 def test_observability_page(project):
-    # The scheduler of the README's project stopped an hour ago.
+    # The scheduler of the quickstart's project stopped an hour ago.
     project.shell(
         "from datetime import timedelta\n"
         "from django.db.models import F\n"
@@ -209,9 +227,9 @@ DEPLOYMENT = "docs/deployment.md"
 
 
 @pytest.fixture(scope="module")
-def deployment_project(readme_project, tmp_path_factory):
-    """A copy of the README's project, in which the deployment page was followed."""
-    project = readme_project.copy(tmp_path_factory.mktemp("deployment") / "project")
+def deployment_project(quickstart_project, tmp_path_factory):
+    """A copy of the quickstart's project, in which the deployment page was followed."""
+    project = quickstart_project.copy(tmp_path_factory.mktemp("deployment") / "project")
     follow(project, DEPLOYMENT)
     return project
 
