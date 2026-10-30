@@ -1,6 +1,6 @@
 # Admin guide
 
-This guide is for admin users: the people who manage jobs and read their runs in the Django admin, without writing code. The library adds three screens to the admin, under *Cron tools*:
+This guide is for admin users: the people who manage jobs and read their runs in the Django admin, without writing code. django-cron-tools adds three screens to the admin, under *Cron tools*:
 
 - *Cron tools › Jobs*, the jobs and their schedules;
 - *Cron tools › Job runs*, a record of each time a job ran;
@@ -44,7 +44,7 @@ Click a job in the list to open its page. Its fields come in groups:
 
 - At the top: *Name*, *Job type*, *Kwargs*, *Handler* and *Tag*. *Kwargs* holds the job's arguments. *Handler* shows the code that does the work, followed by the arguments it takes, in brackets, and by its description.
 - *Schedule*: *Cron expression* for a recurring job, or *Run at* for a one-shot job, then *Enabled*, *Next run at*, when the job is next due, and *Upcoming runs*: the next five times that a recurring job is due, or the date and time of a one-shot job. Both show times in the time zone of cron expressions, followed by its abbreviation, such as UTC or CET.
-- *Retries and overlap*: *Max retries*, *Retry delay*, *Retry count*, the number of retries already used for the current run, and *Allow overlap*.
+- *Retries and overlap*: *Max retries*, *Retry delay*, *Retry count*, how many times the latest failed run has been retried so far, and *Allow overlap*.
 - *History*: *Created at* and *Updated at*. The *History* button at the top of the page lists the changes made to the job in the admin, with who made them.
 
 Below them, *Recent runs* lists the job's ten most recent runs, newest first, with their *Status*, *Trigger*, *Attempt*, *Scheduled for*, *Started at*, *Duration* and *Failure reason* ([Job runs](#job-runs)). *View*, next to each run, opens the run's page.
@@ -63,7 +63,7 @@ Below them, *Recent runs* lists the job's ten most recent runs, newest first, wi
 - *Retry delay*: how many seconds after a failure the retry is due.
 - *Allow overlap*: whether a run of the job may start while another one is still running. Unless it is ticked, such a run does not start, and is recorded as *Skipped*.
 
-The library fills in *Handler*, *Next run at*, *Upcoming runs*, *Retry count*, *Created at* and *Updated at*: you cannot edit them.
+*Handler*, *Next run at*, *Upcoming runs*, *Retry count*, *Created at* and *Updated at* are filled in for you, and cannot be edited.
 
 *Save*, or *Save and continue editing* to stay on the page, checks the job before saving it. If something is wrong, nothing is saved, and the page says what to correct, next to the field concerned: a job type that your project no longer provides, an invalid cron expression, arguments that the job type does not accept, or both or neither of *Cron expression* and *Run at*.
 
@@ -80,8 +80,8 @@ What a change does to the schedule:
 
 To act on jobs from the list, tick them, choose an action in the *Action* menu above the list, and click the button next to the menu:
 
-- *Run now* asks for a run of each job now, outside its schedule. A scheduler starts it within seconds, or within a minute in some projects. The run's trigger is *Manual*. *Run now* works on disabled and concluded jobs too, and leaves the schedule alone: the next scheduled run still happens. The admin confirms with the number of runs requested, such as *Requested 1 run.* If it shows *Requested 1 run, but no scheduler is alive to execute it.* instead, no scheduler is running now ([Workers](#workers)). The run stays *Pending* until one starts. In projects that start a scheduler every minute, rather than keep one running, that message is normal, and the run starts within the minute. Only admin users with the permission *Can run job manually* are offered *Run now*.
-- *Enable* enables each job. It checks the job first, as *Save* does, and computes *Next run at* again. It confirms with the number of jobs enabled, such as *Enabled 1 job.* A job that fails the check stays disabled, with a message that starts with *Cannot enable*, followed by the job and the problem.
+- *Run now* asks for a run of each job now, outside its schedule. A scheduler starts it within seconds, or within a minute in some projects. The run's trigger is *Manual*. *Run now* works on disabled and concluded jobs too, and leaves the schedule alone: the next scheduled run still happens. Like any run, the run is *Skipped* if another run of the job is in progress and the job does not *Allow overlap*. The admin confirms with the number of runs requested, such as *Requested 1 run.* If it shows *Requested 1 run, but no scheduler is alive to execute it.* instead, no scheduler is running now ([Workers](#workers)). The run stays *Pending* until one starts. In projects that start a scheduler every minute, rather than keep one running, that message is normal, and the run starts within the minute. Only admin users with the permission *Can run job manually* are offered *Run now*.
+- *Enable* enables each job. It checks the job first, as *Save* does, and computes *Next run at* again if the job was disabled. It confirms with the number of jobs enabled, such as *Enabled 1 job.* A job that fails the check stays as it was, with a message that starts with *Cannot enable*, followed by the job and the problem.
 - *Disable* disables each job, and confirms with the number of jobs disabled, such as *Disabled 1 job.* A run in progress still finishes.
 - *Delete selected jobs* deletes the jobs, once you confirm. Their runs stay.
 
@@ -114,7 +114,7 @@ When both the day of the month and the day of the week are set, a day that match
 
 A few shortcuts are accepted: `@hourly`, `@daily` (or `@midnight`), `@weekly` (on Sundays at midnight), `@monthly` (on the first, at midnight) and `@yearly` (or `@annually`).
 
-Anything else is refused when you save, such as seconds or a sixth field, the letters `L`, `W` and `?`, the sign `#`, `@reboot`, and expressions that never match, such as `0 0 30 2 *`, the 30th of February. After saving, check the times in *Upcoming runs*. [Cron expressions](scheduling.md#cron-expressions) has the complete rules.
+Anything else is refused when you save, such as seconds or a sixth field, the special characters `L`, `W`, `#` and `?`, `@reboot`, a range that wraps around, such as `fri-mon` (write `mon,fri-sun`), and an expression that never matches, such as `0 0 30 2 *`, the 30th of February. After saving, check the times in *Upcoming runs*. [Cron expressions](scheduling.md#cron-expressions) has the complete rules.
 
 ### The time zone
 
@@ -160,7 +160,7 @@ Runs are deleted after 30 days, unless your developers chose another period.
 |---|---|
 | *Schedule* | The job's schedule: its cron expression or its *Run at*. |
 | *Retry* | A failed run is tried again, as the job's *Max retries* allows. |
-| *Manual* | Someone asked for the run with *Run now*, or a developer started it in a terminal. |
+| *Manual* | Someone asked for the run with *Run now*, or a developer started it, in a terminal or from the project's code. |
 
 ### Failure reasons
 
@@ -192,7 +192,7 @@ A worker is a running process of the library that reports that it is alive. *Cro
 |---|---|
 | *Hostname* | The server that the worker runs on. |
 | *PID* | The worker's process number on that server. |
-| *Executor* | How it executes runs: `sequential`, one at a time, `thread`, several at once, or `process`, each in a process of its own. |
+| *Executor* | How it executes runs, unless a job type asks for another way: `sequential`, one at a time, `thread`, several at once, or `process`, each in a process of its own. |
 | *Scheduler* | Whether the worker is a scheduler. |
 | *Started at* | When it started. |
 | *Last seen at* | When it last reported that it is alive. |
