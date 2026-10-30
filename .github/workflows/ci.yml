@@ -21,6 +21,17 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
 
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: "3.12"
+          activate-environment: true
+      - run: uv pip install --group docs
+      - run: zensical build --strict
+
   test:
     name: test (Django ${{ matrix.django }}, Python ${{ matrix.python }}, ${{ matrix.database }})
     runs-on: ubuntu-latest

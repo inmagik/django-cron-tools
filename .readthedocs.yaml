@@ -1,0 +1,28 @@
+# Read the Docs builds the site with Zensical:
+# https://docs.readthedocs.com/platform/stable/intro/zensical.html
+# Read the Docs runs each command inside single quotes: use none in them.
+version: 2
+
+build:
+  os: ubuntu-26.04
+  tools:
+    python: "3.12"
+  jobs:
+    install:
+      # pip install --group needs pip 25.1 or later, and Read the Docs no
+      # longer upgrades pip once the install step is overridden.
+      - pip install --upgrade pip
+      - pip install --group docs
+    pre_build:
+      # Each version gets its own canonical URL: zensical.toml cannot read
+      # environment variables, so its site_url line is rewritten.
+      - sed -i -e "s|^site_url = .*|site_url = \"$READTHEDOCS_CANONICAL_URL\"|" zensical.toml
+      # sed succeeds even when nothing matches: fail if the line was not rewritten.
+      - grep -F "site_url = \"$READTHEDOCS_CANONICAL_URL\"" zensical.toml
+    build:
+      html:
+        - zensical build --strict
+    post_build:
+      # Copy the built site into the directory that Read the Docs publishes.
+      - mkdir -p $READTHEDOCS_OUTPUT/html/
+      - cp --recursive site/* $READTHEDOCS_OUTPUT/html/

@@ -58,6 +58,15 @@ def test_every_page_is_followed():
 _LINK = re.compile(r"\]\((?!https?://)([^)#\s]*)(?:#([^)\s]+))?\)")
 
 
+def test_site_navigation_lists_every_page_once():
+    # zensical build --strict lets a page out of the navigation, and takes an
+    # entry that names no page for a link. tomllib needs Python 3.11.
+    config = (ROOT / "zensical.toml").read_text()
+    nav = config.split("\nnav = [\n")[1].split("\n]\n")[0]
+    pages = [f"docs/{page}" for page in re.findall(r'"([\w/-]+\.md)"', nav)]
+    assert sorted(pages) == sorted(site_pages())
+
+
 _FENCE_LINE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})", re.MULTILINE)
 
 
