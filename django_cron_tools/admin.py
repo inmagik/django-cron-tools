@@ -1,4 +1,4 @@
-"""The operator UI in the Django admin (SPEC §11).
+"""The UI for admin users in the Django admin (SPEC §11).
 
 Projects can subclass these classes, for example to add inlines for their own
 models related to Job, or unregister them.

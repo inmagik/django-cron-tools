@@ -800,7 +800,7 @@ These decisions were taken while designing v1. Their rationale draws on several 
 | D24 | `cron_run` CLI. `JobRun` keeps snapshots of `job_type` and kwargs. `job` FK is nullable with `SET_NULL`. | Replaces one management command per handler. History survives job edits and deletions. |
 | D25 | `cron_run` always executes inline. | It is a debugging tool. |
 | D26 | The `process` executor uses a subprocess (`python -m django cron_run --run`). Timeouts apply only to it. Graceful shutdown follows §7.5. | Gives real isolation and killable runs, and behaves the same on every OS. |
-| D27 | Admin scope as in §11; dependency on `django-ace` dropped. | A useful operator UI with no extra dependencies. |
+| D27 | Admin scope as in §11; dependency on `django-ace` dropped. | A useful UI for admin users with no extra dependencies. |
 | D28 | PostgreSQL and SQLite are tested; MySQL is best effort. | Matches known consumers. |
 | D29 | Django 4.2 stays supported until consumers upgrade. | Two known consumers still run 4.2. |
 | D30 | Field set and recalculation rules as in §4 and §6.9. | Counters such as `num_runs` and `last_run` are derived from `JobRun`. |
