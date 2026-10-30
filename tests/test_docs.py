@@ -110,6 +110,18 @@ def test_site_pages_link_only_to_site_pages():
             assert path in pages, f"{page}: {target} is not a page of the site"
 
 
+def test_readme_and_home_page_tell_the_same_pitch_and_what_it_is():
+    # The README is read on GitHub and PyPI, and the home page on the site.
+    assert _pitch_and_what_it_is("README.md") == _pitch_and_what_it_is("docs/index.md")
+
+
+def _pitch_and_what_it_is(page):
+    """The paragraph under the title of ``page``, and its section *What it is*."""
+    text = (ROOT / page).read_text()
+    what_it_is = text.split("\n## What it is\n")[1].split("\n## ")[0]
+    return text.split("\n\n")[1], what_it_is
+
+
 def _links(page):
     """The relative links of ``page``, as (target, path, anchor) triples.
 
