@@ -103,7 +103,7 @@ Each worker records a heartbeat in its row every `HEARTBEAT_INTERVAL` seconds (1
 
 Liveness compares timestamps written by different hosts, so keep their clocks synchronised. If a worker cannot reach the database for longer than `WORKER_TIMEOUT`, schedulers may take its runs for abandoned. When such a run then ends, the first outcome recorded stands, and the later one is dropped with a warning in the logs.
 
-`cron_health` tells whether some scheduler has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-the-scheduler-cron_health)).
+`cron_health` tells whether some scheduler has sent a heartbeat recently, for health checks and monitoring ([cron_health](observability.md#checking-that-a-scheduler-is-alive-cron_health)).
 
 ## docker-compose
 

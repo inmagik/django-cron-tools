@@ -26,7 +26,7 @@ An admin user needs *Staff status*, to log in to the admin, and the permissions 
 
 The admin's lists of permissions show each one after its app and model, as in `Cron tools | job | Can run job manually`, where older versions of Django write the app as `django_cron_tools`. Runs and workers stay read-only whatever the permissions. Retention deletes the old ones ([Run history and retention](#run-history-and-retention)), so admin users need neither *Can delete job run* nor *Can delete worker*.
 
-## Checking the scheduler: `cron_health`
+## Checking that a scheduler is alive: `cron_health`
 
 `python manage.py cron_health` exits with 0 if some scheduler, `cron_worker` or `cron_tick`, sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no scheduler was seen, it prints why:
 
