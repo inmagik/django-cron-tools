@@ -703,7 +703,7 @@ User-facing strings (model and field verbose names, choices, admin labels, messa
 | Commands | Exit codes and output of all commands. |
 | Admin | Smoke tests for the changelist, change form and actions. |
 
-- **CI:** GitHub Actions running the matrix in §13.1 against SQLite and PostgreSQL, plus `ruff` for linting and formatting.
+- **CI:** GitHub Actions running the matrix in §13.1 against SQLite and PostgreSQL, plus `ruff` for linting and formatting, and a `docs` job that builds the documentation site with `zensical build --strict`.
 
 ---
 
