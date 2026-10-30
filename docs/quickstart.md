@@ -71,7 +71,7 @@ Run 1 succeeded.
 }
 ```
 
-In the admin, *Cron tools › Job runs* lists every run with its status, result and traceback, and *Cron tools › Workers* lists the workers, the `cron_worker`, `cron_tick` and `cron_run` processes. To check from a script that a scheduler is alive, use `cron_health`. It exits with 0 if a scheduler was seen in the last two minutes, and with 1 otherwise:
+In the admin, *Cron tools › Job runs* lists every run with its status, result and traceback, and *Cron tools › Workers* lists the workers, the `cron_worker`, `cron_tick` and `cron_run` processes. The [admin guide](admin.md) explains these screens to admin users, who manage jobs there. To check from a script that a scheduler is alive, use `cron_health`. It exits with 0 if a scheduler was seen in the last two minutes, and with 1 otherwise:
 
 ```console
 $ python manage.py cron_health

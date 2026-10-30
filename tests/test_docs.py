@@ -37,7 +37,7 @@ def user_pages():
 
 
 # The pages of the site that have no code to follow.
-NOT_FOLLOWED = {"docs/index.md", "docs/changelog.md"}
+NOT_FOLLOWED = {"docs/index.md", "docs/admin.md", "docs/changelog.md"}
 
 
 def test_every_page_is_followed():
@@ -228,6 +228,80 @@ def test_recipes_page(project):
     assert project.shell(jobs) == "1\n"
     project.check(["python", "manage.py", "migrate", "myapp", "0001"])
     assert project.shell(jobs) == "0\n"
+
+
+ADMIN_GUIDE = "docs/admin.md"
+
+# Prints the text of the admin's screens that the admin guide describes, as a
+# superuser sees them. The actions come first, so that their messages show.
+# A second job has a tag, and a job type that is no longer registered.
+_RENDER_ADMIN = """\
+import html
+import re
+
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.test.utils import setup_test_environment
+from django.utils import timezone
+
+from django_cron_tools.models import Job, JobRun, Worker
+
+setup_test_environment()
+client = Client()
+user = get_user_model().objects.create_superuser("admin")
+client.force_login(user)
+jobs = "/admin/django_cron_tools/job/"
+
+
+def act(action, *selected):
+    data = {"action": action, "_selected_action": [job.pk for job in selected]}
+    return client.post(jobs, data, follow=True)
+
+
+job = Job.objects.get()
+gone = Job.objects.schedule(
+    "prune_admin_log", cron="0 4 * * *", kwargs={"days": 1}, enabled=False, tag="old"
+)
+Job.objects.filter(pk=gone.pk).update(job_type="backup")
+responses = [act("run_now", job), act("disable", job), act("enable", job, gone)]
+Worker.objects.schedulers().update(stopped_at=None, last_seen_at=timezone.now())
+responses.append(act("run_now", job))
+run = JobRun.objects.latest("pk")
+for path in [
+    "/admin/",
+    jobs,
+    f"{jobs}{job.pk}/change/",
+    f"{jobs}add/",
+    "/admin/django_cron_tools/jobrun/",
+    f"/admin/django_cron_tools/jobrun/{run.pk}/change/",
+    "/admin/django_cron_tools/worker/",
+    f"/admin/auth/user/{user.pk}/change/",
+]:
+    responses.append(client.get(path))
+for response in responses:
+    assert response.status_code == 200, response
+    page = response.content.decode()
+    page = re.sub(r'<input [^>]*type="submit"[^>]*value="([^"]*)"[^>]*>', r" \\1 ", page)
+    page = re.sub(r"<(script|style)\\b.*?</\\1>", " ", page, flags=re.DOTALL)
+    page = re.sub(r"<[^>]*>", " ", page)
+    print(" ".join(html.unescape(page).split()))
+"""
+
+
+def test_admin_guide_names_what_the_admin_shows(project):
+    shown = project.shell(_RENDER_ADMIN)
+    labels = _italics(ADMIN_GUIDE)
+    assert labels
+    for label in labels:
+        # Some versions of Django draw the › of breadcrumbs with CSS.
+        pattern = r"\s*(?:›\s*)?".join(map(re.escape, label.split(" › ")))
+        assert re.search(pattern, shown), f"{ADMIN_GUIDE}: the admin has no *{label}*"
+
+
+def _italics(page):
+    """The texts that ``page`` writes in italics, as ``*text*``, outside code."""
+    prose = re.sub(r"`[^`\n]*`", "", _prose(ROOT / page))
+    return re.findall(r"(?<![*\w])\*(?![*\s])([^*\n]+?)(?<!\s)\*(?![*\w])", prose)
 
 
 DEPLOYMENT = "docs/deployment.md"

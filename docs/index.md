@@ -2,7 +2,7 @@
 
 Run Python functions on a schedule in Django. Schedules are cron expressions or single points in time, stored in your database, editable at runtime from the Django admin or from Python, and checked against the function that will run them. Only Django and [croniter](https://pypi.org/project/croniter/) are required: there is no message broker, no Redis and no Celery.
 
-To start, [install](installation.md) the app, then follow the [quickstart](quickstart.md).
+To start, [install](installation.md) the app, then follow the [quickstart](quickstart.md). If you manage jobs in the Django admin without writing code, read the [admin guide](admin.md).
 
 ## What it is
 

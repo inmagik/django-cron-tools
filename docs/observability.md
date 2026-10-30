@@ -6,21 +6,25 @@ The examples on this page build on the [quickstart](quickstart.md).
 
 ## The admin
 
-The library registers three model admins, under *Cron tools*.
+The library registers three model admins, under *Cron tools*: *Jobs*, *Job runs* and *Workers*. Runs and workers are read-only. The [admin guide](admin.md) describes these screens for admin users, the people who manage jobs there without writing code.
 
-**Jobs** lists each job with its job type, schedule, next run (in the time zone of cron expressions), and the status and time of its last run. Filter jobs by job type, by state (enabled, disabled or concluded) and by tag, or search them by name, job type and tag. Its actions:
-
-- *Run now* asks for a [manual run](scheduling.md#manual-runs) of each selected job. It needs the `django_cron_tools.run_job` permission, *Can run job manually*, and warns when no scheduler is alive to execute the runs.
-- *Enable* enables and saves each job, so it is validated, and rescheduled if it was disabled.
-- *Disable* disables the jobs.
-
-A job's page has a select of the registered job types, sorted by label, and its kwargs as indented JSON. It also shows the handler's signature and docstring, the next 5 occurrences (or the `run_at` of a one-shot job), and the 10 most recent runs, each linking to its page.
-
-**Job runs** is read-only. It lists the runs with their job, status, trigger, attempt, occurrence, start, duration and failure reason, filtered by status, trigger, job type and failure reason, and by creation date. A run's page shows its result, error and traceback.
-
-**Workers** is read-only. It lists the workers: the schedulers, `cron_worker` and `cron_tick`, and the `cron_run` processes, with their host, PID, executor, whether they are schedulers, start, last heartbeat and stop, and whether they are alive: not stopped, and seen within `WORKER_TIMEOUT`.
+The *Run now* action asks for a [manual run](scheduling.md#manual-runs) of each selected job. It needs the `django_cron_tools.run_job` permission, *Can run job manually*. *Enable* saves each job, so it is validated, and rescheduled if it was disabled. *Disable* updates the jobs without saving them ([Validation](scheduling.md#validation)).
 
 The classes are `JobAdmin`, `JobRunAdmin` and `WorkerAdmin`, in `django_cron_tools.admin`. Subclass them to change them, for instance to show a model of yours on the job's page ([Recipes](recipes.md#relating-your-models-to-jobs)).
+
+### Giving admin users access
+
+An admin user needs *Staff status*, to log in to the admin, and the permissions of what they do there. Grant them to the user, in *Authentication and Authorization › Users*, or to a group of theirs:
+
+| To | Grant |
+|---|---|
+| See jobs, runs and workers | *Can view job*, *Can view job run* and *Can view worker*. |
+| Create jobs | *Can add job*. |
+| Edit, enable and disable jobs | *Can change job*. |
+| Delete jobs | *Can delete job*. |
+| Use *Run now* | *Can run job manually*. With *Can view job*, it is enough to run jobs without changing them. |
+
+The permission lists of the admin show them as `Cron tools | job | Can view job`, and so on. Runs and workers stay read-only whatever the permissions. Retention deletes the old ones ([Run history and retention](#run-history-and-retention)), so admin users need neither *Can delete job run* nor *Can delete worker*.
 
 ## Checking the scheduler: `cron_health`
 
