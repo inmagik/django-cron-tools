@@ -58,6 +58,22 @@ def test_every_page_is_followed():
 _LINK = re.compile(r"\]\((?!https?://)([^)#\s]*)(?:#([^)\s]+))?\)")
 
 
+_FENCE_LINE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})", re.MULTILINE)
+
+
+def test_every_code_fence_opens_or_closes_a_block():
+    # follow() would skip an indented fence, or one with attributes after its
+    # language, which the site renders anyway.
+    for page in user_pages():
+        fences = set()
+        for block in blocks(page):
+            fences |= {block.line, block.line + block.code.count("\n") + 1}
+        text = (ROOT / page).read_text()
+        for match in _FENCE_LINE.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            assert line in fences, f"{page}, line {line}: follow() cannot read it."
+
+
 def test_links_lead_to_pages_and_headings():
     for page in user_pages():
         for target, anchor in _LINK.findall(_prose(ROOT / page)):
