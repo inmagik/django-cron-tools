@@ -30,7 +30,7 @@ The admin is where you set the schedules and read the outcomes. The work itself 
 
 The filters, beside the list under *Filter*, narrow it down:
 
-- *By job type* lists the job types of your project, then the job types that jobs still have but that your project no longer provides, marked *(not registered)*. Such a job cannot run: each of its runs fails with *Not registered*.
+- *By job type* lists the job types of your project, then the job types that jobs still have but that your project no longer provides, such as *backup (not registered)*. Such a job cannot run: each of its runs fails with *Not registered*.
 - *By state* shows the *Enabled* jobs, the *Disabled* jobs, or the *Concluded* ones: one-shot jobs that have run and will not run again. A concluded job counts as neither enabled nor disabled.
 - *By tag* lists the tags that jobs have, if any do.
 
@@ -65,7 +65,12 @@ Below them, *Recent runs* lists the job's ten most recent runs, newest first, wi
 
 *Handler*, *Next run at*, *Upcoming runs*, *Retry count*, *Created at* and *Updated at* are filled in for you, and cannot be edited.
 
-*Save*, or *Save and continue editing* to stay on the page, checks the job before saving it. If something is wrong, nothing is saved, and the page says what to correct, next to the field concerned: a job type that your project no longer provides, an invalid cron expression, arguments that the job type does not accept, or both or neither of *Cron expression* and *Run at*.
+*Save*, or *Save and continue editing* to stay on the page, checks the job before saving it. If something is wrong, nothing is saved, and the page shows *Please correct the error below.* at the top, followed by what to correct. The checks come in this order, and stop at the first problem:
+
+- Exactly one of *Cron expression* and *Run at* is filled in. If both or neither are, *Set exactly one of cron expression and run at.* appears at the top of the page, under *Please correct the error below.*
+- The cron expression is valid. If not, a message such as *'daily' is not a valid cron expression.* appears next to *Cron expression*.
+- Your project still provides the job type: a job created earlier may have one that it no longer provides. If not, a message such as *'backup' is not a registered job type.* appears next to *Job type*.
+- The job type accepts the arguments. If not, a message appears next to *Kwargs*, such as *The kwargs do not match the handler: missing a required argument: 'days'.* for `{"day": 90}` instead of `{"days": 90}`.
 
 What a change does to the schedule:
 
@@ -81,7 +86,7 @@ What a change does to the schedule:
 To act on jobs from the list, tick them, choose an action in the *Action* menu above the list, and click the button next to the menu:
 
 - *Run now* asks for a run of each job now, outside its schedule. A scheduler starts it within seconds, or within a minute in some projects. The run's trigger is *Manual*. *Run now* works on disabled and concluded jobs too, and leaves the schedule alone: the next scheduled run still happens. Like any run, the run is *Skipped* if another run of the job is in progress and the job does not *Allow overlap*. The admin confirms with the number of runs requested, such as *Requested 1 run.* If it shows *Requested 1 run, but no scheduler is alive to execute it.* instead, no scheduler is running now ([Workers](#workers)). The run stays *Pending* until one starts. In projects that start a scheduler every minute, rather than keep one running, that message is normal, and the run starts within the minute. Only admin users with the permission *Can run job manually* are offered *Run now*.
-- *Enable* enables each job. It checks the job first, as *Save* does, and computes *Next run at* again if the job was disabled. It confirms with the number of jobs enabled, such as *Enabled 1 job.* A job that fails the check stays as it was, with a message that starts with *Cannot enable*, followed by the job and the problem.
+- *Enable* enables each job. It checks the job first, as *Save* does, and computes *Next run at* again if the job was disabled. It confirms with the number of jobs enabled, such as *Enabled 1 job.* A job that fails the check stays as it was, and a message names the job and the problem, such as *Cannot enable Nightly backup: 'backup' is not a registered job type.*
 - *Disable* disables each job, and confirms with the number of jobs disabled, such as *Disabled 1 job.* A run in progress still finishes.
 - *Delete selected jobs* deletes the jobs, once you confirm. Their runs stay.
 

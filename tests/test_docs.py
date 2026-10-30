@@ -257,12 +257,13 @@ def test_recipes_page(project):
 
 ADMIN_GUIDE = "docs/admin.md"
 
-# Prints the text of the admin's screens that the admin guide describes, as a
-# superuser sees them. The actions come first, so that their messages show.
-# A second job has a tag, and a job type that is no longer registered.
+# Prints the texts of the admin's screens that the admin guide describes, one
+# per line, as a superuser sees them. A second job has a name, a tag, and a job
+# type that is no longer registered. The actions come first, so that their
+# messages show, then the job's form is saved with each problem it reports.
 _RENDER_ADMIN = """\
-import html
 import re
+from html.parser import HTMLParser
 
 from django.contrib.auth import get_user_model
 from django.test import Client
@@ -270,6 +271,55 @@ from django.test.utils import setup_test_environment
 from django.utils import timezone
 
 from django_cron_tools.models import Job, JobRun, Worker
+
+
+class Texts(HTMLParser):
+    \"\"\"The texts of a page, split at each tag, and the values of its buttons.\"\"\"
+
+    def __init__(self, page):
+        super().__init__()
+        self.texts = [""]
+        self.hidden = False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "input" and attrs.get("type") == "submit":
+            self.texts.append(attrs["value"])
+        self.hidden = tag in ("script", "style")
+        self.texts.append("")
+
+    def handle_endtag(self, tag):
+        self.hidden = False
+        self.texts.append("")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.texts[-1] += data
+
+
+def shown(page):
+    \"\"\"The texts that ``page`` shows, each as a whole.
+
+    That is each text between two tags, without the colon that ends a field's
+    label, and each part of a permission, which Django shows as
+    ``app | model | name``. A trail of breadcrumbs shows each run of its items
+    as ``A › B``, though some versions of Django draw the › with CSS.
+    \"\"\"
+    texts = set()
+    for text in Texts(page).texts:
+        text = " ".join(text.split()).removesuffix(":")
+        texts |= {text, *text.split(" | ")}
+    trail = re.search('class="breadcrumbs">(.*?)</(?:div|ol)>', page, re.DOTALL)
+    if trail:
+        # Each tag of the trail, and each ›, separates two of its items.
+        crumbs = "›".join(Texts(trail[1]).texts).split("›")
+        items = [item.strip() for item in crumbs if item.strip()]
+        for first in range(len(items)):
+            for last in range(first + 2, len(items) + 1):
+                texts.add(" › ".join(items[first:last]))
+    return texts - {""}
+
 
 setup_test_environment()
 client = Client()
@@ -283,14 +333,45 @@ def act(action, *selected):
     return client.post(jobs, data, follow=True)
 
 
+def save(path, **fields):
+    data = {
+        "name": "",
+        "job_type": "prune_admin_log",
+        "kwargs": '{"days": 90}',
+        "tag": "",
+        "cron_expression": "0 3 * * *",
+        "run_at_0": "",
+        "run_at_1": "",
+        "enabled": "on",
+        "max_retries": "0",
+        "retry_delay": "60",
+        "runs-TOTAL_FORMS": "0",
+        "runs-INITIAL_FORMS": "0",
+        **fields,
+    }
+    return client.post(path, data)
+
+
 job = Job.objects.get()
 gone = Job.objects.schedule(
-    "prune_admin_log", cron="0 4 * * *", kwargs={"days": 1}, enabled=False, tag="old"
+    "prune_admin_log",
+    cron="0 4 * * *",
+    kwargs={"days": 1},
+    name="Nightly backup",
+    enabled=False,
+    tag="old",
 )
 Job.objects.filter(pk=gone.pk).update(job_type="backup")
 responses = [act("run_now", job), act("disable", job), act("enable", job, gone)]
 Worker.objects.schedulers().update(stopped_at=None, last_seen_at=timezone.now())
 responses.append(act("run_now", job))
+# Each problem that saving a job reports.
+responses += [
+    save(f"{jobs}add/", cron_expression=""),
+    save(f"{jobs}add/", cron_expression="daily"),
+    save(f"{jobs}add/", kwargs='{"day": 90}'),
+    save(f"{jobs}{gone.pk}/change/", job_type="backup"),
+]
 run = JobRun.objects.latest("pk")
 for path in [
     "/admin/",
@@ -303,24 +384,20 @@ for path in [
     f"/admin/auth/user/{user.pk}/change/",
 ]:
     responses.append(client.get(path))
+texts = set()
 for response in responses:
     assert response.status_code == 200, response
-    page = response.content.decode()
-    page = re.sub(r'<input [^>]*type="submit"[^>]*value="([^"]*)"[^>]*>', r" \\1 ", page)
-    page = re.sub(r"<(script|style)\\b.*?</\\1>", " ", page, flags=re.DOTALL)
-    page = re.sub(r"<[^>]*>", " ", page)
-    print(" ".join(html.unescape(page).split()))
+    texts |= shown(response.content.decode())
+print(*sorted(texts), sep="\\n")
 """
 
 
 def test_admin_guide_names_what_the_admin_shows(project):
-    shown = project.shell(_RENDER_ADMIN)
+    shown = set(project.shell(_RENDER_ADMIN).splitlines())
     labels = _italics(ADMIN_GUIDE)
     assert labels
     for label in labels:
-        # Some versions of Django draw the › of breadcrumbs with CSS.
-        pattern = r"\s*(?:›\s*)?".join(map(re.escape, label.split(" › ")))
-        assert re.search(pattern, shown), f"{ADMIN_GUIDE}: the admin has no *{label}*"
+        assert label in shown, f"{ADMIN_GUIDE}: the admin shows no *{label}*"
 
 
 def _italics(page):
