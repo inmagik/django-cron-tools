@@ -19,7 +19,7 @@ $ pip install django-cron-tools
 
 ## Documentation
 
-The documentation is at <https://django-cron-tools.readthedocs.io/>: installation, a quickstart, a guide for developers, and a guide for admin users, who manage jobs in the Django admin without writing code.
+The documentation is at <https://django-cron-tools.readthedocs.io/>: installation, a quickstart, a guide for developers, and a guide for admin users, who manage jobs in the Django admin without writing code. The [changelog](docs/changelog.md) lists the changes of each release.
 
 ## License
 

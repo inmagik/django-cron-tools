@@ -36,6 +36,10 @@ def user_pages():
     return {"README.md"} | site_pages()
 
 
+# The pages of the site that have no code to follow.
+NOT_FOLLOWED = {"docs/index.md", "docs/changelog.md"}
+
+
 def test_every_page_is_followed():
     # The pages that this module's tests pass to follow(), by name or constant.
     source = Path(__file__).read_text()
@@ -45,7 +49,10 @@ def test_every_page_is_followed():
             r'follow\(\w+, (?:"(.+?)"|([A-Z_]+))\)', source
         )
     }
-    assert followed == site_pages()
+    assert not followed & NOT_FOLLOWED
+    assert followed | NOT_FOLLOWED == site_pages()
+    for page in NOT_FOLLOWED:
+        assert not blocks(page), f"{page} has code to follow."
 
 
 _LINK = re.compile(r"\]\((?!https?://)([^)#\s]*)(?:#([^)\s]+))?\)")
