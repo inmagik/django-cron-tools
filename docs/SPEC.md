@@ -16,8 +16,8 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 ### 1.1 Goals
 
 - **Database-defined schedules.** Recurring (cron) and one-shot jobs are stored in the database. They can be edited at runtime and validated against the handler that will run them.
-- **Correct timing.** Schedules are evaluated in a configured time zone. Daylight-saving transitions are handled correctly. Occurrences missed while the scheduler was down are run when it comes back.
-- **Safe concurrency.** Each occurrence runs once, even with several scheduler processes. A job does not overlap with itself unless explicitly allowed.
+- **Correct timing.** Schedules are evaluated in a configured time zone. Daylight-saving transitions are handled correctly. Occurrences missed while no scheduler was running are run when one starts again.
+- **Safe concurrency.** Each occurrence runs once, even with several schedulers. A job does not overlap with itself unless explicitly allowed.
 - **Observability.** Every execution is recorded, with status, timing, result and traceback. Scheduler liveness can be checked from outside.
 - **Flexible execution.** Runs execute sequentially, in threads or in subprocesses, selected in settings. Hard timeouts are available in subprocess mode.
 - **Small dependency footprint.** Required dependencies are Django and `croniter`. Anything else is an optional extra.
@@ -53,8 +53,9 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted a
 | **Concluded job** | A one-shot job that has no further runs scheduled: `run_at` is set and `next_run_at` is null. |
 | **Occurrence** | A point in time at which a job is due according to its schedule. |
 | **Run** | One execution attempt, or one skipped occurrence. Stored as a `JobRun`. |
-| **Claim** | The atomic operation by which a scheduler process takes responsibility for a due occurrence or a pending run. |
-| **Worker** | A scheduler process (`cron_worker` or `cron_tick`). Stored as a `Worker`. |
+| **Claim** | The atomic operation by which a scheduler takes responsibility for a due occurrence or a pending run. |
+| **Worker** | A running process of the library that reports that it is alive, whether it schedules jobs or only executes a single run: `cron_worker`, `cron_tick` or `cron_run`. Stored as a `Worker`. |
+| **Scheduler** | A worker that claims due jobs and executes their runs: `cron_worker` or `cron_tick`. A worker started only to execute one run, that of `cron_run`, is not a scheduler. Stored as a `Worker` with `is_scheduler` true. |
 | **Executor** | The strategy used to execute a run: `sequential`, `thread` or `process`. |
 
 ---
@@ -67,7 +68,7 @@ All settings live in a single dict, `settings.CRON_TOOLS`. Missing keys take the
 |---|---|---|---|
 | `HANDLERS` | `dict` | `{}` | Handler registry (§5.1). |
 | `EXECUTOR` | `str` | `"thread"` | Default executor: `"sequential"`, `"thread"` or `"process"` (§7.2). |
-| `MAX_WORKERS` | `int` | `4` | Maximum concurrent runs per worker process. Forced to 1 when `EXECUTOR` is `"sequential"`. |
+| `MAX_WORKERS` | `int` | `4` | Maximum concurrent runs per scheduler. Forced to 1 when `EXECUTOR` is `"sequential"`. |
 | `POLL_INTERVAL` | seconds | `10` | How often `cron_worker` looks for due work. |
 | `HEARTBEAT_INTERVAL` | seconds | `15` | How often a worker updates `Worker.last_seen_at`. |
 | `WORKER_TIMEOUT` | seconds | `120` | A worker not seen for this long is considered dead (§7.4). |
@@ -136,7 +137,7 @@ App label: `django_cron_tools`. Primary keys are `BigAutoField` unless stated ot
 | `failure_reason` | CharField, choices, blank | `exception`, `timeout`, `interrupted`, `abandoned`, `not_registered`, `invalid_kwargs`. |
 | `error` | TextField, blank | Short error message. |
 | `traceback` | TextField, blank | |
-| `worker` | FK → `Worker`, null, `on_delete=SET_NULL` | The worker that claimed the run. |
+| `worker` | FK → `Worker`, null, `on_delete=SET_NULL` | The scheduler that claimed the run, or the worker of the `cron_run` that started it. |
 | `pid` | PositiveIntegerField, null | PID of the process that executed the handler. In `process` mode this is the child's PID. |
 
 **Indexes:** `(status)`, `(job, -created_at)` and `(finished_at)`. Default ordering is `-created_at`.
@@ -161,6 +162,7 @@ Scheduled and retry runs are created directly as `running` (or `skipped`) when t
 | `hostname` | CharField(255) | |
 | `pid` | PositiveIntegerField | |
 | `executor` | CharField(20) | Default executor of this worker. |
+| `is_scheduler` | BooleanField, default true | Whether this worker is a scheduler (§2). False for the worker of `cron_run`, which claims nothing (§8.3, §8.4). |
 | `started_at` | DateTimeField | |
 | `last_seen_at` | DateTimeField, indexed | Updated by the heartbeat (§7.4). |
 | `stopped_at` | DateTimeField, null | Set on clean shutdown. |
@@ -263,7 +265,7 @@ Validation imports the handler module in the process that saves the job.
 |---|---|---|
 | `exception` | The handler raised, or a `process` child exited without recording an outcome (`error` reports the exit code). | yes |
 | `timeout` | The `process` executor killed the child after the timeout. | yes |
-| `interrupted` | The worker shut down before the run completed. | yes |
+| `interrupted` | `cron_worker` shut down before the run completed. | yes |
 | `abandoned` | The worker running it stopped heartbeating. | yes |
 | `not_registered` | The job type is missing from the registry. | no |
 | `invalid_kwargs` | Signature binding or `validate_kwargs` failed at run time. | no |
@@ -296,7 +298,7 @@ Anything else MUST be rejected as invalid. That includes six- and seven-field ex
 
 A job is **due** when `enabled` is true, `next_run_at` is not null, and `next_run_at <= now`.
 
-A worker selects due jobs ordered by `next_run_at`, up to its free capacity (§7.2). It claims each one with a conditional update inside a transaction:
+A scheduler selects due jobs ordered by `next_run_at`, up to its free capacity (§7.2). It claims each one with a conditional update inside a transaction:
 
 ```sql
 UPDATE job
@@ -304,21 +306,21 @@ UPDATE job
  WHERE id = :id AND enabled AND next_run_at = :observed_next_run_at
 ```
 
-- **Outcome.** One affected row means the claim succeeded. Zero rows means another worker claimed the occurrence or the job changed in the meantime, and the job is skipped.
+- **Outcome.** One affected row means the claim succeeded. Zero rows means another scheduler claimed the occurrence or the job changed in the meantime, and the job is skipped.
 - **New value of `next_run_at`.** For a recurring job, the first occurrence strictly after `now`. For a one-shot job, null.
-- **The run.** In the same transaction, while the row lock taken by the update is held, the worker applies the overlap rule (§6.7). It then creates the `JobRun` with these values:
+- **The run.** In the same transaction, while the row lock taken by the update is held, the scheduler applies the overlap rule (§6.7). It then creates the `JobRun` with these values:
   - `status`: `running` or `skipped`;
   - `trigger`: `retry` if `retry_count > 0`, otherwise `schedule`;
   - `attempt`: `retry_count + 1`;
   - `scheduled_for`: `:observed_next_run_at`;
   - `job_type` and `kwargs`: snapshots;
-  - `worker`: the claiming worker.
+  - `worker`: the claiming scheduler.
 
 Any transition that starts a run for a job MUST happen in a transaction that holds a row lock on that job, so that the overlap check is free of races. For scheduled claims the lock comes from the conditional `UPDATE`. For manual runs it comes from `SELECT … FOR UPDATE` (§6.8).
 
 ### 6.4 Missed occurrences
 
-If several occurrences passed while no worker was running, the claim produces **exactly one** run. Its `scheduled_for` is the oldest missed occurrence, and `next_run_at` jumps to the first occurrence after `now`. Missed occurrences are never dropped for being late.
+If several occurrences passed while no scheduler was running, the claim produces **exactly one** run. Its `scheduled_for` is the oldest missed occurrence, and `next_run_at` jumps to the first occurrence after `now`. Missed occurrences are never dropped for being late.
 
 ### 6.5 One-shot lifecycle
 
@@ -366,7 +368,7 @@ When a run is about to start (scheduled, retry or manual), the job has `allow_ov
 
 It is allowed on disabled and concluded jobs. It does not change `next_run_at` or `retry_count`.
 
-**Claiming it.** Workers claim pending runs in `created_at` order, before due jobs, within the same capacity limit. Inside a transaction, the worker:
+**Claiming it.** Schedulers claim pending runs in `created_at` order, before due jobs, within the same capacity limit. Inside a transaction, the scheduler:
 1. locks the job with `SELECT … FOR UPDATE`;
 2. applies the overlap rule (§6.7);
 3. moves the run from `pending` to `running` with a conditional update on `status='pending'`, which also sets `worker`.
@@ -392,7 +394,7 @@ Disabling a job leaves `next_run_at` unchanged. Changes to `job_type`, `kwargs` 
 
 ### 7.1 Worker loop (`cron_worker`)
 
-**Startup.** The worker:
+**Startup.** `cron_worker`:
 1. creates its `Worker` row;
 2. starts the heartbeat thread (§7.4);
 3. installs handlers for SIGTERM and SIGINT (§7.5);
@@ -412,13 +414,13 @@ Every run is executed by one shared code path, which is also used by `cron_run -
 
 ### 7.2 Executors
 
-The executor for a run is the handler entry's `executor`, if set, otherwise `CRON_TOOLS["EXECUTOR"]`. `MAX_WORKERS` caps the number of concurrent runs per worker process across all executors.
+The executor for a run is the handler entry's `executor`, if set, otherwise `CRON_TOOLS["EXECUTOR"]`. `MAX_WORKERS` caps the number of concurrent runs per scheduler across all executors.
 
 | Executor | Behaviour |
 |---|---|
-| `sequential` | The run executes in the worker's main thread. The worker claims nothing new until it finishes. When this is the global executor, capacity is 1. |
+| `sequential` | The run executes in the scheduler's main thread. The scheduler claims nothing new until it finishes. When this is the global executor, capacity is 1. |
 | `thread` | The run executes in a `ThreadPoolExecutor` of size `MAX_WORKERS`. Each run MUST call `django.db.close_old_connections()` before starting and close its DB connection when done. |
-| `process` | The worker starts the child `PROCESS_COMMAND + ["--run", str(run.id)]`. The child inherits the environment, including `DJANGO_SETTINGS_MODULE`, and its stdout/stderr. It executes the run through the shared code path and records the outcome. The parent supervises the child (§7.3). If the child exits while the run is still `running`, the parent marks it `failed` with `failure_reason=exception` and `error="Child process exited with code N"`. |
+| `process` | The scheduler starts the child `PROCESS_COMMAND + ["--run", str(run.id)]`. The child inherits the environment, including `DJANGO_SETTINGS_MODULE`, and its stdout/stderr. It executes the run through the shared code path and records the outcome. The parent supervises the child (§7.3). If the child exits while the run is still `running`, the parent marks it `failed` with `failure_reason=exception` and `error="Child process exited with code N"`. |
 
 `cron_tick` uses the same executors. `cron_run` always executes inline, in the current process (§8.3).
 
@@ -433,7 +435,7 @@ The timeout of a run is the handler entry's `timeout`, otherwise `DEFAULT_TIMEOU
 
 **Heartbeat.** Each worker updates `Worker.last_seen_at` every `HEARTBEAT_INTERVAL`, from a dedicated thread, so that long runs in the main thread do not stop it.
 
-**Abandoned runs.** Workers periodically mark as abandoned every run in `running` status whose `worker` matches any of these:
+**Abandoned runs.** Schedulers periodically mark as abandoned every run in `running` status whose `worker` matches any of these:
 - it is null;
 - it has `stopped_at` set;
 - its `last_seen_at` is older than `WORKER_TIMEOUT`.
@@ -442,7 +444,7 @@ The timeout of a run is the handler entry's `timeout`, otherwise `DEFAULT_TIMEOU
 
 ### 7.5 Shutdown
 
-On SIGTERM or SIGINT, the worker:
+On SIGTERM or SIGINT, `cron_worker`:
 1. stops claiming new work;
 2. waits up to `SHUTDOWN_GRACE` for in-flight runs to finish;
 3. sends SIGTERM to any remaining `process` children, then SIGKILL after `KILL_GRACE`;
@@ -478,7 +480,7 @@ Overlapping `cron_tick` invocations, and `cron_tick` running next to `cron_worke
 Exit code is 0 if the run succeeded and 1 if it failed or was skipped. The result or error is printed to stdout.
 
 ### 8.4 `cron_health [--max-age SECONDS]`
-Exits with code 0 if some `Worker` has `last_seen_at >= now - max_age`. Otherwise it prints a one-line diagnostic and exits with code 1. `--max-age` defaults to `WORKER_TIMEOUT`. A worker that has stopped still counts if it was seen recently enough; this is what makes the check work for `cron_tick`. The command is meant for container health checks and external monitoring.
+Exits with code 0 if some scheduler, a `Worker` with `is_scheduler` true, has `last_seen_at >= now - max_age`. Otherwise it prints a one-line diagnostic and exits with code 1. `--max-age` defaults to `WORKER_TIMEOUT`. A scheduler that has stopped still counts if it was seen recently enough; this is what makes the check work for `cron_tick`. The worker of `cron_run` never counts, as it is not a scheduler. The command is meant for container health checks and external monitoring.
 
 ---
 
@@ -587,7 +589,7 @@ The library registers `JobAdmin`, `JobRunAdmin` and `WorkerAdmin` in `django_cro
 - **Filters:** job type, state (enabled / disabled / concluded), `tag`.
 - **Search:** `name`, `job_type`, `tag`.
 - **Actions:**
-  - *Run now:* requires `run_job`. Calls `run_now()` for each selected job. The message warns if no worker is alive.
+  - *Run now:* requires `run_job`. Calls `run_now()` for each selected job. The message warns if no scheduler is alive.
   - *Enable:* saves each job, so validation and recalculation apply.
   - *Disable:* uses `update(enabled=False)`.
 
@@ -610,7 +612,7 @@ The library registers `JobAdmin`, `JobRunAdmin` and `WorkerAdmin` in `django_cro
 ### 11.3 `WorkerAdmin`
 
 - Read-only, with no add or change permission.
-- **Columns:** hostname, pid, executor, `started_at`, `last_seen_at`, `stopped_at`, and an "alive" boolean (§4.3).
+- **Columns:** hostname, pid, executor, *scheduler* (`is_scheduler`), `started_at`, `last_seen_at`, `stopped_at`, and an "alive" boolean (§4.3).
 
 ---
 
@@ -793,7 +795,7 @@ These decisions were taken while designing v1. Their rationale draws on several 
 | D19 | One-shot jobs are never deleted before running. Retries use `max_retries` and a fixed `retry_delay`. No backoff. | Delete-before-run either lost failed jobs or retried them forever. |
 | D20 | Function and class handlers; `RunContext` injected through a `context` parameter or the constructor. | Supports existing class-based handlers while giving all handlers access to run metadata. |
 | D21 | `save()` always validates: registered type, valid cron, signature binding, optional `validate_kwargs` hook. | Previous validation was skipped on `objects.create()`, and unknown types raised errors that were not `ValidationError`. |
-| D22 | `Job.objects.schedule()` and `Job.run_now()`. Manual runs are executed by workers, never inside the caller. | Programmatic one-shot jobs are common. Web requests must not run jobs. |
+| D22 | `Job.objects.schedule()` and `Job.run_now()`. Manual runs are executed by schedulers, never inside the caller. | Programmatic one-shot jobs are common. Web requests must not run jobs. |
 | D23 | `job_started`, `job_succeeded` and `job_failed` signals with a uniform signature; structured logging; optional Sentry contrib. | Failure signals and Sentry scopes had been copied around with different signatures. |
 | D24 | `cron_run` CLI. `JobRun` keeps snapshots of `job_type` and kwargs. `job` FK is nullable with `SET_NULL`. | Replaces one management command per handler. History survives job edits and deletions. |
 | D25 | `cron_run` always executes inline. | It is a debugging tool. |
