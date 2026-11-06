@@ -26,7 +26,7 @@ class RunTimeout(Exception):
 
 
 class RunInterrupted(Exception):
-    """The worker shut down before the run completed."""
+    """``cron_worker`` shut down before the run completed."""
 
 
 class RunAbandoned(Exception):

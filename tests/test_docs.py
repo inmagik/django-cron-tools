@@ -1,8 +1,9 @@
-"""The documentation's examples work, as written (README.md and docs/).
+"""The documentation's examples work, as written (docs/).
 
 Each page is followed in a project of its own, made with ``startproject``
-(tests/doc_project.py). The pages after the README build on its quickstart,
-so their projects are copies of the one in which the README was followed.
+(tests/doc_project.py). The installation page and the quickstart are followed
+in one project. The other pages build on the quickstart, so their projects are
+copies of that one. The README is not followed: its links are checked.
 """
 
 import re
@@ -24,10 +25,19 @@ from tests.doc_project import (
 )
 
 
-def user_pages():
-    """The pages of the user documentation: the README and docs/*.md, but the spec."""
+def site_pages():
+    """The pages of the documentation site: docs/*.md, but the spec."""
     docs = (ROOT / "docs").glob("*.md")
-    return {"README.md"} | {f"docs/{page.name}" for page in docs} - {"docs/SPEC.md"}
+    return {f"docs/{page.name}" for page in docs} - {"docs/SPEC.md"}
+
+
+def user_pages():
+    """The pages of the user documentation: the README and the site's pages."""
+    return {"README.md"} | site_pages()
+
+
+# The pages of the site that have no code to follow.
+NOT_FOLLOWED = {"docs/index.md", "docs/admin.md", "docs/changelog.md"}
 
 
 def test_every_page_is_followed():
@@ -39,19 +49,88 @@ def test_every_page_is_followed():
             r'follow\(\w+, (?:"(.+?)"|([A-Z_]+))\)', source
         )
     }
-    assert followed == user_pages()
+    assert not followed & NOT_FOLLOWED
+    assert followed | NOT_FOLLOWED == site_pages()
+    for page in NOT_FOLLOWED:
+        assert not blocks(page), f"{page} has code to follow."
 
 
 _LINK = re.compile(r"\]\((?!https?://)([^)#\s]*)(?:#([^)\s]+))?\)")
 
 
+def test_site_navigation_lists_every_page_once():
+    # zensical build --strict lets a page out of the navigation, and takes an
+    # entry that names no page for a link.
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11
+    config = tomllib.loads((ROOT / "zensical.toml").read_text())
+    pages = [f"docs/{page}" for page in _nav_pages(config["project"]["nav"])]
+    assert sorted(pages) == sorted(site_pages())
+
+
+def _nav_pages(nav):
+    """The pages that ``nav``, a list of Zensical's navigation items, lists."""
+    for item in nav:
+        if isinstance(item, dict):  # { "Title" = page } or { "Section" = [items] }
+            [item] = item.values()
+        if isinstance(item, list):
+            yield from _nav_pages(item)
+        else:
+            yield item
+
+
+_FENCE_LINE = re.compile(r"^[ \t]*(?:`{3,}|~{3,})", re.MULTILINE)
+
+
+def test_every_code_fence_opens_or_closes_a_block():
+    # follow() would skip an indented fence, or one with attributes after its
+    # language, which the site renders anyway.
+    for page in user_pages():
+        fences = set()
+        for block in blocks(page):
+            fences |= {block.line, block.line + block.code.count("\n") + 1}
+        text = (ROOT / page).read_text()
+        for match in _FENCE_LINE.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            assert line in fences, f"{page}, line {line}: follow() cannot read it."
+
+
 def test_links_lead_to_pages_and_headings():
     for page in user_pages():
-        for target, anchor in _LINK.findall(_prose(ROOT / page)):
-            path = (ROOT / page).parent / target if target else ROOT / page
+        for target, path, anchor in _links(page):
             assert path.exists(), f"{page}: no {target}"
             if anchor:
                 assert anchor in _anchors(path), f"{page}: no #{anchor} in {target}"
+
+
+def test_site_pages_link_only_to_site_pages():
+    # The site is built from its pages alone: a link to any other file breaks there.
+    pages = {(ROOT / page).resolve() for page in site_pages()}
+    for page in site_pages():
+        for target, path, _ in _links(page):
+            assert path in pages, f"{page}: {target} is not a page of the site"
+
+
+def test_readme_and_home_page_tell_the_same_pitch_and_what_it_is():
+    # The README is read on GitHub and PyPI, and the home page on the site.
+    assert _pitch_and_what_it_is("README.md") == _pitch_and_what_it_is("docs/index.md")
+
+
+def _pitch_and_what_it_is(page):
+    """The paragraph under the title of ``page``, and its section *What it is*."""
+    text = (ROOT / page).read_text()
+    what_it_is = text.split("\n## What it is\n")[1].split("\n## ")[0]
+    return text.split("\n\n")[1], what_it_is
+
+
+def _links(page):
+    """The relative links of ``page``, as (target, path, anchor) triples.
+
+    The path is the target resolved against the page's directory, or the page
+    itself for a link to one of its own headings.
+    """
+    for target, anchor in _LINK.findall(_prose(ROOT / page)):
+        path = (ROOT / page).parent / target if target else ROOT / page
+        yield target, path.resolve(), anchor
 
 
 def _prose(path):
@@ -60,7 +139,15 @@ def _prose(path):
 
 
 def _anchors(path):
-    """The anchors that GitHub gives to the headings of ``path``."""
+    """The anchors of the headings of ``path``, as links to them must write them.
+
+    GitHub renders the pages in the repository, and Zensical on the site, each
+    with its own rule for anchors. This is GitHub's; ``zensical build --strict``
+    checks Zensical's. The two agree on headings of words, spaces, backticks and
+    punctuation next to a word, which a heading that pages link to must keep to.
+    They differ on ` — `, ` - `, ` › `, ` & `, accents, ``_emphasis_`` and a
+    heading that repeats another.
+    """
     headings = re.findall(r"^#+ (.+)$", _prose(path), flags=re.MULTILINE)
     return {
         re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-")
@@ -69,23 +156,25 @@ def _anchors(path):
 
 
 @pytest.fixture(scope="session")
-def readme_project(tmp_path_factory):
-    """A project in which the README has been followed."""
+def quickstart_project(tmp_path_factory):
+    """A project in which the installation page, then the quickstart, were followed."""
     bin_dir = tmp_path_factory.mktemp("bin")
     python_wrapper(bin_dir)
-    project = DocProject.create(tmp_path_factory.mktemp("readme") / "project", bin_dir)
-    follow(project, "README.md")
+    path = tmp_path_factory.mktemp("quickstart") / "project"
+    project = DocProject.create(path, bin_dir)
+    follow(project, "docs/installation.md")
+    follow(project, "docs/quickstart.md")
     return project
 
 
 @pytest.fixture
-def project(readme_project, tmp_path):
-    """A copy of the README's project, for a page that builds on it."""
-    return readme_project.copy(tmp_path / "project")
+def project(quickstart_project, tmp_path):
+    """A copy of the quickstart's project, for a page that builds on it."""
+    return quickstart_project.copy(tmp_path / "project")
 
 
-def test_readme_quickstart_schedules_and_runs_a_job(readme_project):
-    output = readme_project.shell(
+def test_quickstart_schedules_and_runs_a_job(quickstart_project):
+    output = quickstart_project.shell(
         "from django_cron_tools.models import Job, JobRun\n"
         "job = Job.objects.get()\n"
         "print(job.job_type, job.cron_expression, job.kwargs, job.next_run_at.time())\n"
@@ -144,7 +233,7 @@ def test_configuration_page(project):
 
 
 def test_observability_page(project):
-    # The scheduler of the README's project stopped an hour ago.
+    # The scheduler of the quickstart's project stopped an hour ago.
     project.shell(
         "from datetime import timedelta\n"
         "from django.db.models import F\n"
@@ -205,13 +294,168 @@ def test_recipes_page(project):
     assert project.shell(jobs) == "0\n"
 
 
+ADMIN_GUIDE = "docs/admin.md"
+
+# Prints the texts of the admin's screens that the admin guide describes, one
+# per line, as a superuser sees them. A second job has a name, a tag, and a job
+# type that is no longer registered. The actions come first, so that their
+# messages show, then the job's form is saved with each problem it reports.
+_RENDER_ADMIN = """\
+import re
+from html.parser import HTMLParser
+
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.test.utils import setup_test_environment
+from django.utils import timezone
+
+from django_cron_tools.models import Job, JobRun, Worker
+
+
+class Texts(HTMLParser):
+    \"\"\"The texts of a page, split at each tag, and the values of its buttons.\"\"\"
+
+    def __init__(self, page):
+        super().__init__()
+        self.texts = [""]
+        self.hidden = False
+        self.feed(page)
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "input" and attrs.get("type") == "submit":
+            self.texts.append(attrs["value"])
+        self.hidden = tag in ("script", "style")
+        self.texts.append("")
+
+    def handle_endtag(self, tag):
+        self.hidden = False
+        self.texts.append("")
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.texts[-1] += data
+
+
+def shown(page):
+    \"\"\"The texts that ``page`` shows, each as a whole.
+
+    That is each text between two tags, without the colon that ends a field's
+    label, and each part of a permission, which Django shows as
+    ``app | model | name``. A trail of breadcrumbs shows each run of its items
+    as ``A › B``, though some versions of Django draw the › with CSS.
+    \"\"\"
+    texts = set()
+    for text in Texts(page).texts:
+        text = " ".join(text.split()).removesuffix(":")
+        texts |= {text, *text.split(" | ")}
+    trail = re.search('class="breadcrumbs">(.*?)</(?:div|ol)>', page, re.DOTALL)
+    if trail:
+        # Each tag of the trail, and each ›, separates two of its items.
+        crumbs = "›".join(Texts(trail[1]).texts).split("›")
+        items = [item.strip() for item in crumbs if item.strip()]
+        for first in range(len(items)):
+            for last in range(first + 2, len(items) + 1):
+                texts.add(" › ".join(items[first:last]))
+    return texts - {""}
+
+
+setup_test_environment()
+client = Client()
+user = get_user_model().objects.create_superuser("admin")
+client.force_login(user)
+jobs = "/admin/django_cron_tools/job/"
+
+
+def act(action, *selected):
+    data = {"action": action, "_selected_action": [job.pk for job in selected]}
+    return client.post(jobs, data, follow=True)
+
+
+def save(path, **fields):
+    data = {
+        "name": "",
+        "job_type": "prune_admin_log",
+        "kwargs": '{"days": 90}',
+        "tag": "",
+        "cron_expression": "0 3 * * *",
+        "run_at_0": "",
+        "run_at_1": "",
+        "enabled": "on",
+        "max_retries": "0",
+        "retry_delay": "60",
+        "runs-TOTAL_FORMS": "0",
+        "runs-INITIAL_FORMS": "0",
+        **fields,
+    }
+    return client.post(path, data)
+
+
+job = Job.objects.get()
+unregistered_job = Job.objects.schedule(
+    "prune_admin_log",
+    cron="0 4 * * *",
+    kwargs={"days": 1},
+    name="Nightly backup",
+    enabled=False,
+    tag="old",
+)
+Job.objects.filter(pk=unregistered_job.pk).update(job_type="backup")
+responses = [
+    act("run_now", job),
+    act("disable", job),
+    act("enable", job, unregistered_job),
+]
+Worker.objects.schedulers().update(stopped_at=None, last_seen_at=timezone.now())
+responses.append(act("run_now", job))
+# Each problem that saving a job reports.
+responses += [
+    save(f"{jobs}add/", cron_expression=""),
+    save(f"{jobs}add/", cron_expression="daily"),
+    save(f"{jobs}add/", kwargs='{"day": 90}'),
+    save(f"{jobs}{unregistered_job.pk}/change/", job_type="backup"),
+]
+run = JobRun.objects.latest("pk")
+for path in [
+    "/admin/",
+    jobs,
+    f"{jobs}{job.pk}/change/",
+    f"{jobs}add/",
+    "/admin/django_cron_tools/jobrun/",
+    f"/admin/django_cron_tools/jobrun/{run.pk}/change/",
+    "/admin/django_cron_tools/worker/",
+    f"/admin/auth/user/{user.pk}/change/",
+]:
+    responses.append(client.get(path))
+texts = set()
+for response in responses:
+    assert response.status_code == 200, response
+    texts |= shown(response.content.decode())
+print(*sorted(texts), sep="\\n")
+"""
+
+
+def test_admin_guide_names_what_the_admin_shows(project):
+    shown = set(project.shell(_RENDER_ADMIN).splitlines())
+    labels = _italics(ADMIN_GUIDE)
+    assert labels
+    for label in labels:
+        assert label in shown, f"{ADMIN_GUIDE}: the admin shows no *{label}*"
+
+
+def _italics(page):
+    """The texts that ``page`` writes in italics, as ``*text*``, outside code."""
+    prose = re.sub(r"`[^`\n]*`", "", _prose(ROOT / page))
+    return re.findall(r"(?<![*\w])\*(?![*\s])([^*\n]+?)(?<!\s)\*(?![*\w])", prose)
+
+
 DEPLOYMENT = "docs/deployment.md"
 
 
 @pytest.fixture(scope="module")
-def deployment_project(readme_project, tmp_path_factory):
-    """A copy of the README's project, in which the deployment page was followed."""
-    project = readme_project.copy(tmp_path_factory.mktemp("deployment") / "project")
+def deployment_project(quickstart_project, tmp_path_factory):
+    """A copy of the quickstart's project, in which the deployment page was followed."""
+    project = quickstart_project.copy(tmp_path_factory.mktemp("deployment") / "project")
     follow(project, DEPLOYMENT)
     return project
 

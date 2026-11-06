@@ -1,0 +1,53 @@
+# The documentation site: zensical build --strict, from this directory.
+
+[project]
+site_name = "django-cron-tools"
+# .readthedocs.yaml rewrites this line with the URL of the version it builds.
+site_url = "https://django-cron-tools.readthedocs.io/en/stable/"
+repo_url = "https://github.com/inmagik/django-cron-tools"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+strict = true
+exclude_docs = """
+/SPEC.md
+/agents/
+"""
+# tests/test_docs.py checks that this lists every page of docs/ once.
+nav = [
+  { "Get started" = [
+    { "Home" = "index.md" },
+    { "Installation" = "installation.md" },
+    { "Quickstart" = "quickstart.md" },
+  ] },
+  { "Developer guide" = [
+    "handlers.md",
+    "scheduling.md",
+    "configuration.md",
+    "deployment.md",
+    "observability.md",
+    "recipes.md",
+  ] },
+  { "Admin guide" = "admin.md" },
+  { "Changelog" = "changelog.md" },
+]
+
+[project.theme]
+variant = "modern"
+features = ["content.action.edit"]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"

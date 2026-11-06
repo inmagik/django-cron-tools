@@ -10,10 +10,10 @@ The library also requires `USE_TZ = True`, the default for new projects.
 |---|---|---|
 | `HANDLERS` | `{}` | The handler registry: job types and their handlers ([Registering handlers](handlers.md#registering-handlers)). |
 | `EXECUTOR` | `"thread"` | The default executor: `"sequential"`, `"thread"` or `"process"`. A handler entry can override it ([Executors](handlers.md#executors-and-timeouts)). |
-| `MAX_WORKERS` | `4` | The most runs that one scheduler process executes at a time, whatever their executors. Also the size of its thread pool. It is 1 when `EXECUTOR` is `"sequential"`. |
-| `POLL_INTERVAL` | `10` | Seconds between two passes of `cron_worker`. A due job or a manual run waits at most this long for a running worker. |
-| `HEARTBEAT_INTERVAL` | `15` | Seconds between two heartbeats of a scheduler process. |
-| `WORKER_TIMEOUT` | `120` | Seconds after its last heartbeat when a scheduler process is considered dead: its runs in progress are then failed as `abandoned`. Also the default `--max-age` of `cron_health`. Keep it several times `HEARTBEAT_INTERVAL`. |
+| `MAX_WORKERS` | `4` | The most runs that one scheduler executes at a time, whatever their executors. Also the size of its thread pool. It is 1 when `EXECUTOR` is `"sequential"`. |
+| `POLL_INTERVAL` | `10` | Seconds between two passes of `cron_worker`. A due job or a manual run waits at most this long for a running `cron_worker`. |
+| `HEARTBEAT_INTERVAL` | `15` | Seconds between two heartbeats of a worker. |
+| `WORKER_TIMEOUT` | `120` | Seconds after its last heartbeat when a worker is considered dead: its runs in progress are then failed as `abandoned`. Also the default `--max-age` of `cron_health`. Keep it several times `HEARTBEAT_INTERVAL`. |
 | `SHUTDOWN_GRACE` | `30` | Seconds that a stopping `cron_worker` waits for its runs in progress ([Shutdown](deployment.md#shutdown)). |
 | `DEFAULT_TIMEOUT` | `None` | Seconds that a run may take, unless its handler entry sets a `timeout`. `None` means no limit. Only the `process` executor enforces it. |
 | `KILL_GRACE` | `10` | Seconds between SIGTERM and SIGKILL when a child process of the `process` executor is stopped. |
@@ -50,7 +50,7 @@ CRON_TOOLS = {
 Some settings work together:
 
 - A deployment must give a stopping `cron_worker` more than `SHUTDOWN_GRACE + KILL_GRACE` seconds before it kills it ([Shutdown](deployment.md#shutdown)).
-- `PROCESS_COMMAND` must start Django with your settings. The default does so when the worker runs in your project's directory, with `DJANGO_SETTINGS_MODULE` set, as `manage.py` sets it ([The process executor](deployment.md#the-process-executor)).
+- `PROCESS_COMMAND` must start Django with your settings. The default does so when the scheduler runs in your project's directory, with `DJANGO_SETTINGS_MODULE` set, as `manage.py` sets it ([The process executor](deployment.md#the-process-executor)).
 - On SQLite, use `"EXECUTOR": "sequential"` ([Databases](deployment.md#databases)).
 
 ## System checks

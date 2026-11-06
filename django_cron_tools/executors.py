@@ -35,11 +35,11 @@ def timeout_for(run):
 
 
 class ExecutionPool:
-    """Where the runs of one worker process execute, within its capacity (SPEC §7.2).
+    """Where the runs of one scheduler execute, within its capacity (SPEC §7.2).
 
     Each run executes with its executor, the strategy of SPEC §2. The capacity
-    is ``MAX_WORKERS`` concurrent runs, across all executors. A worker claims
-    a run only when there is free capacity to execute it.
+    is ``MAX_WORKERS`` concurrent runs, across all executors. A scheduler
+    claims a run only when there is free capacity to execute it.
     """
 
     def __init__(self):

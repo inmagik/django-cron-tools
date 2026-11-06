@@ -2,7 +2,7 @@
 
 A job binds a job type and its kwargs to a schedule. A **recurring job** has a cron expression. A **one-shot job** has a `run_at` date and time. Jobs are rows of the `django_cron_tools.models.Job` model: create and edit them from Python, in the Django admin, or in [data migrations](recipes.md#creating-jobs-in-data-migrations).
 
-The examples on this page build on the [quickstart](../README.md#quickstart) and run in `python manage.py shell`.
+The examples on this page build on the [quickstart](quickstart.md) and run in `python manage.py shell`.
 
 ## Creating jobs
 
@@ -167,7 +167,7 @@ Where daylight-saving time starts or ends, the wall clock skips or repeats an ho
 
 ## When jobs run
 
-A job is due when it is enabled and its `next_run_at` has passed. Each scheduler process, `cron_worker` or `cron_tick` ([Running the scheduler](deployment.md)), looks for due jobs and claims each one with a conditional update of its `next_run_at`. Only one process can win that update, so each occurrence produces one run, however many schedulers are running. A recurring job's `next_run_at` then moves to its first occurrence after the current time. A one-shot job's becomes empty.
+A job is due when it is enabled and its `next_run_at` has passed. Each scheduler, `cron_worker` or `cron_tick` ([Running the scheduler](deployment.md)), looks for due jobs and claims each one with a conditional update of its `next_run_at`. Only one process can win that update, so each occurrence produces one run, however many schedulers are running. A recurring job's `next_run_at` then moves to its first occurrence after the current time. A one-shot job's becomes empty.
 
 Each run is recorded as a `django_cron_tools.models.JobRun`, with the occurrence it serves in `scheduled_for`.
 
@@ -217,7 +217,7 @@ Set `allow_overlap=True` on a job to let its runs start regardless.
 pending manual None
 ```
 
-A worker picks it up within `POLL_INTERVAL` seconds. Here, a single pass of `cron_tick` does it:
+`cron_worker` picks it up within `POLL_INTERVAL` seconds. Here, a single pass of `cron_tick` does it:
 
 ```console
 $ python manage.py cron_tick

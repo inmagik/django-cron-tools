@@ -1,42 +1,46 @@
 # Monitoring and debugging
 
-Every run is recorded as a `JobRun`, every scheduler process as a `Worker`, and both are visible in the Django admin. This page covers the admin, the `cron_health` and `cron_run` commands, signals, logging, Sentry and how long the history is kept.
+Every run is recorded as a `JobRun`, every worker (a running `cron_worker`, `cron_tick` or `cron_run`) as a `Worker`, and both are visible in the Django admin. This page covers the admin, the `cron_health` and `cron_run` commands, signals, logging, Sentry and how long the history is kept.
 
-The examples on this page build on the [quickstart](../README.md#quickstart).
+The examples on this page build on the [quickstart](quickstart.md).
 
 ## The admin
 
-The library registers three model admins, under *Cron tools*.
+The library registers three model admins, under *Cron tools*: *Jobs*, *Job runs* and *Workers*. Runs and workers are read-only. The [admin guide](admin.md) describes these screens for admin users, the people who manage jobs there without writing code.
 
-**Jobs** lists each job with its job type, schedule, next run (in the time zone of cron expressions), and the status and time of its last run. Filter jobs by job type, by state (enabled, disabled or concluded) and by tag, or search them by name, job type and tag. Its actions:
-
-- *Run now* asks for a [manual run](scheduling.md#manual-runs) of each selected job. It needs the `django_cron_tools.run_job` permission, *Can run job manually*, and warns when no scheduler is alive to execute the runs.
-- *Enable* enables and saves each job, so it is validated, and rescheduled if it was disabled.
-- *Disable* disables the jobs.
-
-A job's page has a select of the registered job types, sorted by label, and its kwargs as indented JSON. It also shows the handler's signature and docstring, the next 5 occurrences (or the `run_at` of a one-shot job), and the 10 most recent runs, each linking to its page.
-
-**Job runs** is read-only. It lists the runs with their job, status, trigger, attempt, occurrence, start, duration and failure reason, filtered by status, trigger, job type and failure reason, and by creation date. A run's page shows its result, error and traceback.
-
-**Workers** is read-only. It lists the scheduler processes, `cron_worker` and `cron_tick`, and the `cron_run` processes, with their host, PID, executor, whether they are schedulers, start, last heartbeat and stop, and whether they are alive: not stopped, and seen within `WORKER_TIMEOUT`.
+The *Run now* action asks for a [manual run](scheduling.md#manual-runs) of each selected job. It needs the `django_cron_tools.run_job` permission, *Can run job manually*. *Enable* saves each job, so it is validated, and rescheduled if it was disabled. *Disable* updates the jobs without saving them ([Validation](scheduling.md#validation)).
 
 The classes are `JobAdmin`, `JobRunAdmin` and `WorkerAdmin`, in `django_cron_tools.admin`. Subclass them to change them, for instance to show a model of yours on the job's page ([Recipes](recipes.md#relating-your-models-to-jobs)).
 
-## Checking the scheduler: `cron_health`
+### Giving admin users access
 
-`python manage.py cron_health` exits with 0 if some scheduler process, `cron_worker` or `cron_tick`, sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no worker was seen, it prints why:
+An admin user needs *Staff status*, to log in to the admin, and the permissions of what they do there. Grant them to the user, in *Authentication and Authorization › Users*, or to a group of theirs:
+
+| To | Grant |
+|---|---|
+| See jobs, runs and workers | *Can view job*, *Can view job run* and *Can view worker*. |
+| Create jobs | *Can add job*. |
+| Edit, enable and disable jobs | *Can change job*. |
+| Delete jobs | *Can delete job*. |
+| Use *Run now* | *Can run job manually*. With *Can view job*, it is enough to run jobs without changing them. |
+
+The admin's lists of permissions show each one after its app and model, as in `Cron tools | job | Can run job manually`, where older versions of Django write the app as `django_cron_tools`. Runs and workers stay read-only whatever the permissions. Retention deletes the old ones ([Run history and retention](#run-history-and-retention)), so admin users need neither *Can delete job run* nor *Can delete worker*.
+
+## Checking that a scheduler is alive: `cron_health`
+
+`python manage.py cron_health` exits with 0 if some scheduler, `cron_worker` or `cron_tick`, sent a heartbeat in the last `WORKER_TIMEOUT` seconds (120), and with 1 otherwise. Use it as a container health check, or from your monitoring. If no scheduler was seen, it prints why:
 
 ```console
 $ python manage.py cron_health
-No worker seen in the last 120 seconds. The last one seen, on ..., was seen at ... (UTC).
+No scheduler seen in the last 120 seconds. The last one seen, on ..., was seen at ... (UTC).
 $ echo $?
 1
 ```
 
 - `--max-age SECONDS` sets another limit. With `cron_tick`, use one longer than the interval between ticks plus your longest run ([System cron](deployment.md#system-cron)).
-- A worker that has stopped still counts if it was seen recently enough, which is what makes the check work with `cron_tick`.
-- `cron_run` registers a worker while it runs, so that its run is not taken for abandoned, but that worker does not count: it schedules nothing.
-- It checks the scheduler as a whole: whether *any* worker is alive, not a given one.
+- A scheduler that has stopped still counts if it was seen recently enough, which is what makes the check work with `cron_tick`.
+- `cron_run` registers itself as a worker while it runs, so that its run is not taken for abandoned, but it does not count: it is not a scheduler.
+- It checks the schedulers as a whole: whether *any* scheduler is alive, not a given one.
 
 ## Running a handler by hand: `cron_run`
 
@@ -88,7 +92,7 @@ The failed run also logged an error, which shows above the run's report: Python 
 
 The exceptions for failures that the library detects are `HandlerNotRegistered` (`not_registered`), `InvalidKwargs` (`invalid_kwargs`), `RunTimeout` (`timeout`), `RunInterrupted` (`interrupted`), `RunAbandoned` (`abandoned`) and `ChildProcessFailed` (`exception`, when the child of a `process` run exits without recording an outcome).
 
-Signals are sent in the process that records the outcome. With the `process` executor, that is the child process, except for timeouts and crashes, which the scheduler records. Abandoned and interrupted runs are recorded by the scheduler process that finds them.
+Signals are sent in the process that records the outcome. With the `process` executor, that is the child process, except for timeouts and crashes, which the scheduler records. Abandoned and interrupted runs are recorded by the scheduler that finds them.
 
 For example, to email your `ADMINS` about every failure, connect a receiver when your app is ready:
 

@@ -1,4 +1,4 @@
-"""Settings for the scheduler processes that tests start."""
+"""Settings for the schedulers that tests start in processes of their own."""
 
 from tests.settings import *
 

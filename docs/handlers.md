@@ -2,7 +2,7 @@
 
 A handler is the Python callable that does a job's work: a function, or a class whose instances are called. A job stores the handler's job type and the keyword arguments to call it with, so one handler can serve many jobs.
 
-The examples on this page build on the [quickstart](../README.md#quickstart).
+The examples on this page build on the [quickstart](quickstart.md).
 
 ## Registering handlers
 
@@ -204,7 +204,7 @@ A handler fails by raising an exception. The run is then stored with status `fai
 |---|---|---|
 | `exception` | The handler raised an exception, or could not be imported, or the child process of a `process` run exited without recording an outcome (the error gives its exit code). | yes |
 | `timeout` | The `process` executor stopped the child after the run's timeout. | yes |
-| `interrupted` | The worker shut down before the run completed. | yes |
+| `interrupted` | `cron_worker` shut down before the run completed. | yes |
 | `abandoned` | The worker running it stopped sending heartbeats, for instance because it was killed. | yes |
 | `not_registered` | The job type is missing from the registry. | no |
 | `invalid_kwargs` | The kwargs no longer match the handler's signature, or its `validate_kwargs` rejects them. | no |
@@ -223,7 +223,7 @@ The executor decides where a run executes. It is the handler entry's `executor`,
 | `thread` | In a thread pool of `MAX_WORKERS` threads. Each run gets a fresh database connection, closed when the run ends. Handlers must be thread-safe. | Not enforced. |
 | `process` | In a child process: `python -m django cron_run --run <id>` by default ([`PROCESS_COMMAND`](configuration.md#settings)). | Enforced. |
 
-A scheduler process executes at most `MAX_WORKERS` runs at a time, whatever their executors. `cron_run` always executes the handler in its own process, whatever its executor, and so never enforces a timeout.
+A scheduler executes at most `MAX_WORKERS` runs at a time, whatever their executors. `cron_run` always executes the handler in its own process, whatever its executor, and so never enforces a timeout.
 
 The `process` executor isolates the handler: a crash or a memory leak in it does not affect the scheduler, and a run that hangs can be stopped at its timeout. The child inherits the scheduler's environment, working directory, standard output and standard error. A run's timeout is the handler entry's `timeout`, otherwise `CRON_TOOLS["DEFAULT_TIMEOUT"]` (none by default). It counts from the child's start, so it includes Django's startup. When it expires, the scheduler sends SIGTERM to the child, then SIGKILL after `KILL_GRACE` seconds, and records the run as failed with reason `timeout`.
 

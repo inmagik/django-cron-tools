@@ -1,6 +1,6 @@
 # Recipes
 
-The examples on this page build on the [quickstart](../README.md#quickstart), in an app called `myapp`.
+The examples on this page build on the [quickstart](quickstart.md), in an app called `myapp`.
 
 ## Relating your models to jobs
 

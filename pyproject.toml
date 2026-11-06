@@ -50,6 +50,8 @@ test = [
     "PyYAML>=6.0",
 ]
 lint = ["ruff==0.17.3"]
+# Builds the documentation site (zensical.toml). Zensical is alpha: pin it exactly.
+docs = ['zensical==0.0.73; python_version >= "3.11"']
 dev = [
     { include-group = "test" },
     { include-group = "lint" },
@@ -62,8 +64,10 @@ packages = ["django_cron_tools"]
 include = [
     "/django_cron_tools",
     "/tests",
-    # The spec and the user documentation, which tests/test_docs.py follows.
+    # The spec and the user documentation, which tests/test_docs.py follows,
+    # and the site's configuration, whose navigation it checks.
     "/docs/*.md",
+    "/zensical.toml",
     "/README.md",
     "/LICENSE",
 ]

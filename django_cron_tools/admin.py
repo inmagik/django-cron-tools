@@ -1,4 +1,4 @@
-"""The operator UI in the Django admin (SPEC §11).
+"""The UI for admin users in the Django admin (SPEC §11).
 
 Projects can subclass these classes, for example to add inlines for their own
 models related to Job, or unregister them.
@@ -347,7 +347,7 @@ class JobAdmin(admin.ModelAdmin):
 
     @admin.action(permissions=["run_job"], description=_("Run now"))
     def run_now(self, request, queryset):
-        """Ask a worker to run each job now (SPEC §6.8)."""
+        """Ask a scheduler to run each job now (SPEC §6.8)."""
         count = 0
         for job in queryset:
             job.run_now()
@@ -359,8 +359,8 @@ class JobAdmin(admin.ModelAdmin):
             level = messages.SUCCESS
         else:
             message = ngettext(
-                "Requested %(count)d run, but no worker is alive to execute it.",
-                "Requested %(count)d runs, but no worker is alive to execute them.",
+                "Requested %(count)d run, but no scheduler is alive to execute it.",
+                "Requested %(count)d runs, but no scheduler is alive to execute them.",
                 count,
             )
             level = messages.WARNING

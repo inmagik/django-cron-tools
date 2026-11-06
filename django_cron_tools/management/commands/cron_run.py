@@ -145,7 +145,7 @@ class Command(BaseCommand):
 def _start_ad_hoc_run(job_type, kwargs, worker):
     """A started run of ``job_type``, with no job, executed by ``worker``.
 
-    The run is created as running, not pending, so that no worker claims it:
+    The run is created as running, not pending, so that no scheduler claims it:
     it is this process's to execute.
     """
     return JobRun.objects.create(
