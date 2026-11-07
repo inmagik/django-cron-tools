@@ -109,7 +109,7 @@ App label: `django_cron_tools`. Primary keys are `BigAutoField` unless stated ot
 | `updated_at` | DateTimeField, `auto_now` | |
 
 **Constraints and indexes**
-- A check constraint MUST enforce that exactly one of `cron_expression` and `run_at` is non-null. An empty `cron_expression` is normalised to `NULL` in `clean()`.
+- A check constraint MUST enforce that exactly one of `cron_expression` and `run_at` is non-null. An empty `cron_expression` is normalised to `NULL` in `clean_fields()`.
 - There MUST be an index on `(enabled, next_run_at)`.
 
 **Permissions:** the default permissions, plus `run_job` ("Can run job manually").
@@ -231,7 +231,7 @@ CRON_TOOLS = {
 
 ### 5.4 Validation
 
-`Job.save()` MUST always call `full_clean()`, including saves that come from `Job.objects.create()`. `Job.clean()` performs these checks, in order. Each one raises `ValidationError` attached to the field shown.
+`Job.save()` MUST always call `full_clean()`, including saves that come from `Job.objects.create()`. `Job.clean_fields()` performs these checks, in order, after validating each field. Each one raises `ValidationError` attached to the field shown. A check is skipped if a field it reads failed its own validation, so that each field shows only its own error. That includes a field that failed on the admin's job form (§11.1), whose value never reaches the job: the form names those fields to `Job.skipping_checks_of()`. A field merely left off a form is still checked, with the value the job holds. Checks 1 and 2 read the fields shown, check 3 reads `job_type`, and checks 4 to 6 read `job_type` and `kwargs`.
 
 1. **Schedule** (`cron_expression` / `run_at`, non-field error): exactly one of the two is set.
 2. **Cron syntax** (`cron_expression`): the expression is valid (§6.2).
