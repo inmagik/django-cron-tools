@@ -160,6 +160,41 @@ def test_checks_run_in_order_and_stop_at_the_first_failure(fields, failed_check)
     assert list(errors(**fields)) == [failed_check]
 
 
+@pytest.mark.parametrize(
+    "fields, field_errors",
+    [
+        pytest.param(
+            {"job_type": "x" * 101, "run_at": at(10)},
+            {
+                "job_type": [
+                    "Ensure this value has at most 100 characters (it has 101)."
+                ]
+            },
+            id="job type",
+        ),
+        pytest.param(
+            # A set is not JSON, and countdown needs days rather than day.
+            {"job_type": "countdown", "run_at": at(10), "kwargs": {"day": {1}}},
+            {"kwargs": ["Value must be valid JSON."]},
+            id="kwargs",
+        ),
+        pytest.param(
+            {"job_type": "echo", "cron_expression": "*" * 101},
+            {
+                "cron_expression": [
+                    "Ensure this value has at most 100 characters (it has 101)."
+                ]
+            },
+            id="cron expression",
+        ),
+    ],
+)
+def test_field_that_fails_its_own_validation_shows_only_its_own_error(
+    fields, field_errors
+):
+    assert errors(**fields) == field_errors
+
+
 def test_validation_runs_when_an_existing_job_is_saved():
     job = Job.objects.create(job_type="countdown", run_at=at(10), kwargs={"days": 3})
     job.kwargs = {"days": -1}

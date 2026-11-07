@@ -175,6 +175,13 @@ class JobAdminForm(forms.ModelForm):
                 ],
             )
 
+    def _post_clean(self):
+        # The model's checks must not read the fields that failed on the form,
+        # which keep their earlier values on the job: each shows only its own
+        # error (SPEC §5.4).
+        with self.instance.skipping_checks_of(self.errors):
+            super()._post_clean()
+
 
 class RecentRunsFormSet(BaseInlineFormSet):
     def get_queryset(self):

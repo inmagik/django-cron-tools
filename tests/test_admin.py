@@ -14,6 +14,7 @@ from django.urls import reverse
 from django.utils.html import strip_tags
 from django.utils.text import capfirst
 
+from django_cron_tools.admin import JobAdmin
 from django_cron_tools.models import Job, JobRun, Worker
 
 HANDLERS = {
@@ -437,6 +438,11 @@ def hidden_inline_data(response):
     return data
 
 
+def post_job_form(client, form_url, data):
+    """Post ``data`` to the job form at ``form_url``, with what its inlines post."""
+    return client.post(form_url, {**hidden_inline_data(client.get(form_url)), **data})
+
+
 def post_change_form(client, job, **changes):
     """Post the change form of the recurring ``job`` back, with ``changes``."""
     data = {
@@ -451,10 +457,9 @@ def post_change_form(client, job, **changes):
         "tag": job.tag,
         **({"enabled": "on"} if job.enabled else {}),
         **({"allow_overlap": "on"} if job.allow_overlap else {}),
-        **hidden_inline_data(client.get(url("job_change", job.pk))),
         **changes,
     }
-    return client.post(url("job_change", job.pk), data)
+    return post_job_form(client, url("job_change", job.pk), data)
 
 
 def test_change_form_saves_a_valid_edit(admin_client, now):
@@ -512,6 +517,136 @@ def test_change_form_reports_an_unregistered_job_type_on_its_field(admin_client,
 
     assert response.context["adminform"].form.errors == {
         "job_type": ["'gone' is not a registered job type."]
+    }
+
+
+def post_add_form(client, **fields):
+    """Post the add form of a valid recurring job of countdown, with ``fields``."""
+    data = {
+        "name": "",
+        "job_type": "countdown",
+        "kwargs": '{"days": 3}',
+        "tag": "",
+        "cron_expression": "0 * * * *",
+        "run_at_0": "",
+        "run_at_1": "",
+        "enabled": "on",
+        "max_retries": 0,
+        "retry_delay": 60,
+        **fields,
+    }
+    return post_job_form(client, url("job_add"), data)
+
+
+@pytest.mark.parametrize(
+    "fields, errors",
+    [
+        pytest.param(
+            {"kwargs": '{"days": 3'},
+            {"kwargs": ["Enter a valid JSON."]},
+            id="kwargs",
+        ),
+        pytest.param(
+            {"cron_expression": "", "run_at_0": "2026-13-45", "run_at_1": "08:00"},
+            {"run_at": ["Enter a valid date."]},
+            id="run at",
+        ),
+        pytest.param(
+            {"job_type": ""},
+            {"job_type": ["This field is required."]},
+            id="job type",
+        ),
+        pytest.param(
+            {"cron_expression": "*" * 101},
+            {
+                "cron_expression": [
+                    "Ensure this value has at most 100 characters (it has 101)."
+                ]
+            },
+            id="cron expression",
+        ),
+    ],
+)
+def test_field_that_fails_on_the_add_form_shows_only_its_own_error(
+    admin_client, fields, errors
+):
+    response = post_add_form(admin_client, **fields)
+
+    assert response.status_code == 200
+    assert response.context["adminform"].form.errors == errors
+
+
+@pytest.mark.parametrize(
+    "changes, errors",
+    [
+        pytest.param(
+            {"kwargs": '{"days": 3'},
+            {
+                "job_type": ["'gone' is not a registered job type."],
+                "kwargs": ["Enter a valid JSON."],
+            },
+            id="job type with kwargs failed",
+        ),
+        pytest.param(
+            # A registered job type, so that the kwargs check runs, and fails.
+            {
+                "cron_expression": "",
+                "run_at_0": "2026-13-45",
+                "run_at_1": "08:00",
+                "job_type": "countdown",
+                "kwargs": "{}",
+            },
+            {
+                "run_at": ["Enter a valid date."],
+                "kwargs": [
+                    (
+                        "The kwargs do not match the handler: "
+                        "missing a required argument: 'days'."
+                    )
+                ],
+            },
+            id="kwargs with run at failed",
+        ),
+    ],
+)
+def test_change_form_still_runs_the_checks_that_do_not_read_a_failed_field(
+    admin_client, now, changes, errors
+):
+    job = make_unregistered(Job.objects.schedule("echo", cron="0 * * * *"))
+
+    response = post_change_form(admin_client, job, **changes)
+
+    assert response.context["adminform"].form.errors == errors
+
+
+class ReadOnlyJobTypeAdmin(JobAdmin):
+    readonly_fields = (*JobAdmin.readonly_fields, "job_type")
+
+
+def test_change_form_with_a_read_only_job_type_checks_the_kwargs_against_it(
+    rf, admin_user, now
+):
+    job = Job.objects.schedule("countdown", cron="0 * * * *", kwargs={"days": 3})
+    request = rf.get("/")
+    request.user = admin_user
+    form_class = ReadOnlyJobTypeAdmin(Job, admin.site).get_form(request, job)
+
+    form = form_class(
+        {
+            "kwargs": '{"day": 3}',
+            "cron_expression": "0 * * * *",
+            "enabled": "on",
+            "max_retries": 0,
+            "retry_delay": 60,
+        },
+        instance=job,
+    )
+
+    assert "job_type" not in form.fields
+    assert form.errors == {
+        "kwargs": [
+            "The kwargs do not match the handler: missing a required argument: 'days'."
+        ]
     }
 
 

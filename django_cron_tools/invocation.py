@@ -25,14 +25,21 @@ def invoke(handler, context, kwargs):
     return handler(**kwargs)
 
 
-def validate_job_type_and_kwargs(job_type, kwargs):
+def validate_job_type_and_kwargs(job_type, kwargs, unchecked=frozenset()):
     """Check that ``kwargs`` can be passed to the handler of ``job_type``.
 
     These are checks 3 to 6 of SPEC §5.4, in order, which saving a job and
     ``cron_run`` share. The first check that fails raises ValidationError,
     under ``job_type`` or ``kwargs``. The handler is imported.
+
+    The checks that read a field of ``unchecked`` are skipped: check 3 reads
+    ``job_type``, and checks 4 to 6 read ``job_type`` and ``kwargs``.
     """
+    if "job_type" in unchecked:
+        return
     handler = clean_handler(job_type)
+    if "kwargs" in unchecked:
+        return
     if not isinstance(kwargs, dict):
         raise ValidationError(
             {

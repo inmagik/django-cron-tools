@@ -1,5 +1,6 @@
 import copy
 import uuid
+from contextlib import contextmanager
 from datetime import timedelta
 
 import django
@@ -87,6 +88,9 @@ class Job(models.Model):
 
     objects = JobManager()
 
+    # The fields whose checks clean_fields() skips, set by skipping_checks_of().
+    _unchecked_fields = frozenset()
+
     class Meta:
         verbose_name = _("job")
         verbose_name_plural = _("jobs")
@@ -133,26 +137,62 @@ class Job(models.Model):
             return gettext("at %(run_at)s") % {"run_at": format_run_at(self.run_at)}
         return None
 
-    def clean(self):
-        """Check that the job can run, in the order of SPEC §5.4.
+    def clean_fields(self, exclude=None):
+        """Validate each field, then check that the job can run (SPEC §5.4).
 
-        The first check that fails raises, under the field it is about.
+        A check that reads a field that failed its own validation is skipped,
+        so that the field shows only its own error. So is one that reads a
+        field named by skipping_checks_of().
         """
+        errors = {}
+        try:
+            super().clean_fields(exclude=exclude)
+        except ValidationError as exc:
+            errors = exc.update_error_dict(errors)
         if self.cron_expression == "":
             self.cron_expression = None
-        if (self.cron_expression is None) == (self.run_at is None):
+        try:
+            self._check_can_run(unchecked=errors.keys() | self._unchecked_fields)
+        except ValidationError as exc:
+            errors = exc.update_error_dict(errors)
+        if errors:
+            raise ValidationError(errors)
+
+    @contextmanager
+    def skipping_checks_of(self, fields):
+        """Within the block, skip the checks of clean_fields() that read ``fields``.
+
+        For a form that validates the job: a field that failed on the form does
+        not reach the job, which keeps its earlier value, so the checks that
+        read it would check that value instead of the one typed.
+        """
+        self._unchecked_fields = frozenset(fields)
+        try:
+            yield
+        finally:
+            del self._unchecked_fields
+
+    def _check_can_run(self, unchecked):
+        """Check that the job can run, in the order of SPEC §5.4.
+
+        The checks that read a field of ``unchecked`` are skipped. The first
+        check that fails raises, under the field it is about.
+        """
+        if unchecked.isdisjoint({"cron_expression", "run_at"}) and (
+            (self.cron_expression is None) == (self.run_at is None)
+        ):
             raise ValidationError(
                 _("Set exactly one of cron expression and run at."), code="schedule"
             )
-        if self.cron_expression is not None:
+        if "cron_expression" not in unchecked and self.cron_expression is not None:
             try:
                 cron.validate_expression(self.cron_expression)
             except ValidationError as exc:
                 raise ValidationError({"cron_expression": exc}) from exc
-        validate_job_type_and_kwargs(self.job_type, self.kwargs)
+        validate_job_type_and_kwargs(self.job_type, self.kwargs, unchecked)
 
     def validate_constraints(self, exclude=None):
-        # clean() already reports a bad schedule; skip the check constraint so
+        # clean_fields() already reports a bad schedule; skip the check constraint so
         # the error is not reported twice.
         exclude = set(exclude or ()) | {"cron_expression", "run_at"}
         super().validate_constraints(exclude=exclude)
