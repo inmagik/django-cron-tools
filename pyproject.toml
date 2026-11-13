@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "django-cron-tools"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Run Python callables on database-defined cron and one-shot schedules in Django."
 readme = "README.md"
 license = "MIT"

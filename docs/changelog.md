@@ -2,9 +2,9 @@
 
 All notable changes to django-cron-tools are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [0.1.0] - 2026-11-13
 
-The first release, 0.1.0, is in preparation.
+The first release.
 
 ### Added
 
@@ -21,4 +21,4 @@ The first release, 0.1.0, is in preparation.
 - System checks of the settings and of the handlers.
 - This documentation, with a guide for admin users.
 
-[Unreleased]: https://github.com/inmagik/django-cron-tools/commits/main/
+[0.1.0]: https://github.com/inmagik/django-cron-tools/releases/tag/v0.1.0
