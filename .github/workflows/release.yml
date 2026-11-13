@@ -1,0 +1,54 @@
+# Publishes each GitHub release to PyPI, with Trusted Publishing: no token is
+# stored. PyPI trusts this file, in the environment "pypi", to publish the
+# project django-cron-tools. Renaming the file or the environment breaks the
+# trust until it is changed on PyPI too.
+#
+# To release: set the version in pyproject.toml and date the changelog, merge
+# to main, then publish a GitHub release whose tag is "v" and the version.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          # A release is built from nothing that an earlier run left behind.
+          enable-cache: false
+      - run: uv build
+      - name: Check that the tag names the version built
+        run: |
+          if [ ! -f "dist/django_cron_tools-${GITHUB_REF_NAME#v}.tar.gz" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not name the version built: $(cd dist && echo *.tar.gz)"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/django-cron-tools/
+    permissions:
+      # The token that PyPI exchanges for a short-lived upload token.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
