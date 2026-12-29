@@ -15,3 +15,7 @@ _Avoid_: worker (when only schedulers are meant), scheduler process
 **Admin user**:
 A person who manages jobs and reads their runs in the Django admin, without writing code.
 _Avoid_: staff user, end user, operator
+
+**Occurrence**:
+A point in time at which a job is due according to its schedule. A scheduler's claim consumes it, and the retries of a run that failed belong to the same occurrence.
+_Avoid_: tick, firing
