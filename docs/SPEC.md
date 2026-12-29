@@ -575,6 +575,7 @@ The library MUST NOT configure logging handlers.
 - To do this it uses an internal hook that wraps run execution. The core MUST provide that hook.
 - Events captured during a run, including the library's own ERROR log records captured by Sentry's logging integration, therefore carry these tags.
 - It MUST NOT capture the same failure twice.
+- The documentation MUST enable Sentry's logging integration explicitly, with `event_level=logging.ERROR`: `sentry-sdk` 3 does not enable it by default.
 
 ---
 
