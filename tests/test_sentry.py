@@ -1,3 +1,4 @@
+import logging
 import os
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import time_machine
 from django.conf import settings
 from django.db import connection
 from django.test import override_settings
+from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.transport import Transport
 
 from django_cron_tools.execution import execute_run
@@ -49,11 +51,12 @@ class StubTransport(Transport):
 
 @pytest.fixture
 def sentry_events():
-    """Initialise Sentry with its default integrations and a stub transport."""
+    """Initialise Sentry as docs/observability.md does, with a stub transport."""
     transport = StubTransport()
     sentry_sdk.init(
         dsn="https://key@sentry.invalid/1",
         transport=transport,
+        integrations=[LoggingIntegration(event_level=logging.ERROR)],
         auto_enabling_integrations=False,
     )
     yield transport.events
