@@ -196,15 +196,20 @@ The optional Sentry integration executes each run in a Sentry scope of its own. 
 $ pip install "django-cron-tools[sentry]"
 ```
 
-Then initialise the Sentry SDK as usual, and add the integration to your apps:
+Then initialise the Sentry SDK with its logging integration, and add this library's integration to your apps:
 
 ```python
 # settings.py
+import logging
 import os
 
 import sentry_sdk
+from sentry_sdk.integrations.logging import LoggingIntegration
 
-sentry_sdk.init(dsn=os.environ.get("SENTRY_DSN"))
+sentry_sdk.init(
+    dsn=os.environ.get("SENTRY_DSN"),
+    integrations=[LoggingIntegration(event_level=logging.ERROR)],
+)
 
 INSTALLED_APPS = [
     # ...
@@ -219,7 +224,7 @@ System check identified no issues (0 silenced).
 
 Every event captured during a run then carries the tags `cron.job_type`, `cron.job_id` (except for ad-hoc runs), `cron.run_id` and `cron.trigger`, and a `cron_job` context with the job's schedule, the attempt and the kwargs. Failures recorded outside the run, such as timeouts and abandoned runs, carry them too.
 
-The integration captures nothing itself: a failed run reaches Sentry once, as the ERROR record that the library logs, through Sentry's logging integration. That integration is enabled by default. If you turn off the default integrations, enable `LoggingIntegration`. Since the context holds the kwargs, keep secrets out of them.
+The integration captures nothing itself: a failed run reaches Sentry once, as the ERROR record that the library logs, through Sentry's `LoggingIntegration`. Pass it to `sentry_sdk.init()` with its `event_level`, as above: version 3 of the Sentry SDK does not enable it by default, and without it failed runs do not reach Sentry. In version 3 it also sends records of level `INFO` and above as Sentry logs; pass it `level=None` as well to turn that off. Since the context holds the kwargs, keep secrets out of them.
 
 ## Run history and retention
 
